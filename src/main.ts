@@ -20,6 +20,7 @@ import { h } from "./ui";
 import { getVersion } from "@tauri-apps/api/app";
 import * as shorts from "./shorts";
 import * as ytfilter from "./ytfilter";
+import * as shortsPage from "./shortspage";
 import { checkForUpdate, type Update } from "./updates";
 import * as browse from "./browse";
 import * as player from "./player";
@@ -679,6 +680,14 @@ function watchYoutube(v: yt.YtVideo) {
 }
 
 ytfilter.setUp(() => state.settings);
+shortsPage.setUp(
+  () => state.settings,
+  (id, name) => {
+    if (!state.settings.ytHiddenChannels.some((c) => c.id === id)) {
+      updateSettings({ ytHiddenChannels: [...state.settings.ytHiddenChannels, { id, name }] });
+    }
+  },
+);
 
 const shortsCtx: shorts.ShortsCtx = {
   settings: () => state.settings,
@@ -696,7 +705,7 @@ const ytCtx: yt.YtCtx = {
   account: () => state.ytAccount,
   signIn: () => void ytSignIn(),
   watch: (v) => watchYoutube(v),
-  shorts: () => shorts.view(shortsCtx),
+  shorts: () => (state.settings.ytShortsPage ? shortsPage.view() : shorts.view(shortsCtx)),
   settings: () => state.settings,
   hideChannel: (id, name) => {
     if (!state.settings.ytHiddenChannels.some((c) => c.id === id)) {
@@ -737,7 +746,7 @@ function ytSubnav(): HTMLElement {
       { class: `sub${page.kind === "later" ? " active" : ""}`, onclick: () => { yt.go({ kind: "later" }); render(); } },
       "Watch later",
     ),
-    h("button", { class: "small push", onclick: () => { if (page.kind === "shorts") shorts.refresh(); else yt.refresh(); render(); } }, "Refresh"),
+    h("button", { class: "small push", onclick: () => { if (page.kind === "shorts") { if (state.settings.ytShortsPage) shortsPage.refresh(); else shorts.refresh(); } else yt.refresh(); render(); } }, "Refresh"),
   );
 }
 
@@ -784,6 +793,11 @@ function ytSettings(): HTMLElement[] {
       "Hide AI-labelled videos",
       "Videos YouTube labels as made or meaningfully altered with AI (\"Made with AI\") are hidden on Home, Shorts, Subscriptions, search and channel pages. YouTube only labels what creators disclose or it detects, so some AI videos still get through: hide their channel or add words below. Each video is checked once.",
       "ytHideAi",
+    ),
+    checkbox(
+      "Shorts on YouTube's own Shorts page",
+      "The Shorts tab shows YouTube's Shorts page (its player, swiping, volume and quality, signed in), with the ads taken out and your filters applied. Off: StreamHub's own Shorts player.",
+      "ytShortsPage",
     ),
     checkbox(
       "Shorts in English only",
@@ -1583,7 +1597,7 @@ function render() {
           : state.view === "youtube"
           ? (() => {
               // the Shorts tab gets its first Shorts ready while you're elsewhere in YouTube
-              shorts.warmUp(shortsCtx);
+              if (!state.settings.ytShortsPage) shorts.warmUp(shortsCtx);
               const main = h("main", {}, yt.content(ytCtx));
               main.prepend(ytSubnav());
               return main;

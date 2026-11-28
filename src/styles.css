@@ -681,3 +681,7 @@ body.player-full { overflow: hidden; }
 .shorts-btn { width: 44px; height: 44px; border-radius: 50%; border: none; background: #2a2a40; color: #fff; font-size: 17px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
 .shorts-btn:hover { background: #3a3a55; }
 .shorts-volume { writing-mode: vertical-lr; direction: rtl; width: 44px; height: 110px; margin: 0; accent-color: #ff3b3b; cursor: pointer; }
+
+/* the Shorts tab's place for YouTube's Shorts page (shorts_page.rs puts the page over it) */
+.shorts-page-slot { height: calc(100vh - 175px); min-height: 420px; border-radius: 12px; background: #0e0e14; display: flex; align-items: center; justify-content: center; }
+.shorts-page-loading { color: #8a8aa0; font-size: 14px; }

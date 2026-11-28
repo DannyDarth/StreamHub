@@ -476,6 +476,11 @@ export function supported(): boolean {
   return Hls.isSupported();
 }
 
+/** StreamHub's player is open full size (over the page). */
+export function covering(): boolean {
+  return current?.mode === "full";
+}
+
 export function activeId(): number | null {
   return current?.id ?? null;
 }

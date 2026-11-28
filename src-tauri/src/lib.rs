@@ -5,6 +5,7 @@ mod chat;
 mod crunchyroll;
 mod fastplay;
 mod kick;
+mod shorts_page;
 mod streamlink;
 mod updater;
 mod youtube;
@@ -69,6 +70,9 @@ pub fn run() {
             chat::open_chat,
             chat::close_chat,
             crunchyroll::cr_show,
+            shorts_page::ys_show,
+            shorts_page::ys_hide,
+            shorts_page::ys_reload,
             crunchyroll::cr_hide,
             crunchyroll::cr_action,
             crunchyroll::cr_new_tab,

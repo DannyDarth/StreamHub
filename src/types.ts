@@ -71,6 +71,8 @@ export interface Settings {
   ytHideAi: boolean;
   /** YouTube: hide videos whose title has one of these words (comma-separated). */
   ytHiddenWords: string;
+  /** YouTube Shorts: YouTube's own Shorts page (ads taken out) instead of StreamHub's player. */
+  ytShortsPage: boolean;
   /** YouTube Shorts: only Shorts in English. */
   ytShortsEnglish: boolean;
   /** YouTube: channels hidden everywhere. */
