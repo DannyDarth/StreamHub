@@ -481,6 +481,34 @@ const SHORTS: &str = r#"
   return { status: 200, items: { shorts, next } };
 "#;
 
+/// Which videos YouTube labels as made or meaningfully altered with AI: `{ <id>: true|false }`.
+/// The label is the "How this was made" section pointing at YouTube's altered or synthetic content
+/// page (help answer 15447836; "Auto-dubbed" points elsewhere). Six videos at a time.
+const AI_CHECK: &str = r#"
+  const ids = __IDS__;
+  const out = {};
+  const marked = (node) => {
+    if (!node || typeof node !== "object") return false;
+    if (node.howThisWasMadeSectionViewModel) {
+      return /answer\/15447836/.test(JSON.stringify(node.howThisWasMadeSectionViewModel));
+    }
+    for (const k in node) if (marked(node[k])) return true;
+    return false;
+  };
+  let i = 0;
+  const worker = async () => {
+    while (i < ids.length) {
+      const id = ids[i++];
+      try {
+        const r = await api("next", { videoId: id }, false);
+        if (r.status === 200) out[id] = marked(r.data);
+      } catch (e) {}
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
+  return { status: 200, items: out };
+"#;
+
 const SEARCH: &str = r#"
   const r = await api("search", { query: __QUERY__ }, false);
   if (r.status !== 200) return { status: r.status };
@@ -624,6 +652,19 @@ fn with_token(script: &str, token: Option<String>) -> Result<String, String> {
         t => t,
     };
     Ok(script.replace("__TOKEN__", &serde_json::to_string(&token).unwrap()))
+}
+
+/// Which of these videos YouTube labels as made with AI: `{ <id>: bool }` (missing: couldn't tell).
+#[tauri::command]
+pub async fn yt_ai_check(app: AppHandle, ids: Vec<String>) -> Result<Value, String> {
+    if ids.is_empty() || ids.len() > 60 {
+        return Err("Invalid list".into());
+    }
+    let valid = |id: &String| id.len() == 11 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !ids.iter().all(valid) {
+        return Err("Invalid video".into());
+    }
+    run(&app, &AI_CHECK.replace("__IDS__", &serde_json::to_string(&ids).unwrap())).await
 }
 
 /// New videos and live streams from the signed-in account's subscriptions, a page at a time:

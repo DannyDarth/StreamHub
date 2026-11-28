@@ -67,6 +67,12 @@ export interface Settings {
   ytAddToHistory: boolean;
   /** YouTube: show the video's comments beside it. */
   ytComments: boolean;
+  /** YouTube: hide videos YouTube labels as made with AI (Home, Shorts, Subscriptions, search, channels). */
+  ytHideAi: boolean;
+  /** YouTube: hide videos whose title has one of these words (comma-separated). */
+  ytHiddenWords: string;
+  /** YouTube: channels hidden everywhere. */
+  ytHiddenChannels: { id: string; name: string }[];
   /** Crunchyroll: episodes play in a Crunchyroll window (Edge app mode) instead of the tab. */
   crPlayInWindow: boolean;
 }

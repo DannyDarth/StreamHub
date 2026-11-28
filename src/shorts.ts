@@ -11,6 +11,7 @@ import Hls from "hls.js";
 import { invoke } from "@tauri-apps/api/core";
 import { h } from "./ui";
 import * as sponsorblock from "./sponsorblock";
+import * as ytfilter from "./ytfilter";
 import type { Settings } from "./types";
 
 export interface ShortsCtx {
@@ -186,7 +187,9 @@ function loadMore(): Promise<void> {
       next = r.next;
       feedError = "";
       const have = new Set(list.map((s) => s.id));
-      for (const s of r.shorts) if (!have.has(s.id)) list.push({ id: s.id, thumb: s.thumb });
+      // Shorts YouTube labels as made with AI are left out (Settings → YouTube)
+      const ai = await ytfilter.aiLabelled(r.shorts.map((s) => s.id));
+      for (const s of r.shorts) if (!have.has(s.id) && !ai.has(s.id)) list.push({ id: s.id, thumb: s.thumb });
     } catch (e) {
       feedError = String(e) === "not-signed-in" ? "YouTube didn't give any Shorts." : `Couldn't load Shorts: ${String(e)}`;
     } finally {
@@ -329,6 +332,15 @@ async function show() {
     return;
   }
   if (shown !== s || !media) return;
+  // a hidden channel or a word you've hidden (known once the Short's details are in): skip it
+  if (s.info && !ytfilter.quick([{ id: s.id, title: s.info.title, channel: s.info.channel }]).length) {
+    const at = list.indexOf(s);
+    if (at >= 0) list.splice(at, 1);
+    release(s);
+    if (index >= list.length) index = Math.max(0, list.length - 1);
+    void show();
+    return;
+  }
   title.textContent = s.info?.title ?? "";
   channel.textContent = s.info?.channel ?? "";
   slot.replaceChildren(media.video);

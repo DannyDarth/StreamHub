@@ -1,0 +1,133 @@
+// YouTube filters: hide videos YouTube labels as made with AI, videos whose title has one of your
+// words, and channels you've hidden. Used on Home, Shorts, Subscriptions, search and channel
+// pages (not History or Watch later: you picked those).
+//
+// The AI label isn't in YouTube's lists, only on each video's own page, so it's checked per video
+// (youtube.rs) and remembered, so a video is only checked once.
+
+import { invoke } from "@tauri-apps/api/core";
+import type { Settings } from "./types";
+
+export interface Filterable {
+  id: string;
+  title?: string;
+  channelId?: string | null;
+}
+
+const CACHE_KEY = "streamhub.yt.aiLabels";
+const CACHE_MAX = 6000;
+
+let getSettings: () => Settings = () => {
+  throw new Error("ytfilter not set up");
+};
+
+const labels = new Map<string, boolean>();
+try {
+  const saved = JSON.parse(localStorage.getItem(CACHE_KEY) ?? "[]") as [string, boolean][];
+  for (const [id, ai] of saved) labels.set(id, ai);
+} catch {
+  // start empty
+}
+
+let saveTimer = 0;
+function saveLabels() {
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    const all = [...labels.entries()];
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify(all.slice(-CACHE_MAX)));
+    } catch {
+      // full: keep it in memory
+    }
+  }, 1000);
+}
+
+export function setUp(settings: () => Settings): void {
+  getSettings = settings;
+}
+
+function words(): string[] {
+  return getSettings()
+    .ytHiddenWords.split(",")
+    .map((w) => w.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/** The filters that don't need YouTube: hidden channels (by id, or name when there's no id) and
+ * title words. */
+export function quick<T extends Filterable & { channel?: string }>(videos: T[], channels = true): T[] {
+  const s = getSettings();
+  const hiddenIds = new Set(s.ytHiddenChannels.map((c) => c.id));
+  const hiddenNames = new Set(s.ytHiddenChannels.map((c) => c.name.toLowerCase()));
+  const ws = words();
+  return videos.filter((v) => {
+    if (channels) {
+      if (v.channelId && hiddenIds.has(v.channelId)) return false;
+      if (!v.channelId && v.channel && hiddenNames.has(v.channel.toLowerCase())) return false;
+    }
+    const title = (v.title ?? "").toLowerCase();
+    return !ws.some((w) => title.includes(w));
+  });
+}
+
+const pending = new Set<string>();
+let queued: string[] = [];
+let waiting: (() => void)[] = [];
+let flushTimer = 0;
+
+/** Check these videos' AI labels (batched), then call `done`. */
+function check(ids: string[], done: () => void) {
+  const fresh = ids.filter((id) => !labels.has(id) && !pending.has(id));
+  for (const id of fresh) pending.add(id);
+  queued.push(...fresh);
+  waiting.push(done);
+  window.clearTimeout(flushTimer);
+  flushTimer = window.setTimeout(() => void flush(), 30);
+}
+
+async function flush() {
+  const ids = queued;
+  const callbacks = waiting;
+  queued = [];
+  waiting = [];
+  for (let i = 0; i < ids.length; i += 30) {
+    const batch = ids.slice(i, i + 30);
+    try {
+      const r = await invoke<Record<string, boolean>>("yt_ai_check", { ids: batch });
+      for (const id of batch) labels.set(id, r[id] === true);
+    } catch {
+      // couldn't check: show them
+      for (const id of batch) labels.set(id, false);
+    }
+    for (const id of batch) pending.delete(id);
+  }
+  if (ids.length) saveLabels();
+  for (const cb of callbacks) cb();
+}
+
+/** Whether these videos are labelled as made with AI (checked once each, then remembered). */
+export function aiLabelled(ids: string[]): Promise<Set<string>> {
+  return new Promise((resolve) => {
+    const finish = () => resolve(new Set(ids.filter((id) => labels.get(id) === true)));
+    if (!getSettings().ytHideAi || ids.every((id) => labels.has(id))) return finish();
+    check(ids, finish);
+  });
+}
+
+/**
+ * The videos to show now. With "Hide AI-labelled videos" on, a video shows once it's been checked
+ * (the check runs in the background and `rerender` is called when it's done).
+ * `channels`: also hide hidden channels (not on a channel's own page).
+ */
+export function visible<T extends Filterable & { channel?: string }>(videos: T[], rerender: () => void, channels = true): T[] {
+  const kept = quick(videos, channels);
+  if (!getSettings().ytHideAi) return kept;
+  const unknown = kept.filter((v) => !labels.has(v.id)).map((v) => v.id);
+  if (unknown.length) check(unknown, rerender);
+  return kept.filter((v) => labels.get(v.id) === false);
+}
+
+/** Whether a list is still being checked (so "no videos" isn't shown too soon). */
+export function checking<T extends Filterable>(videos: T[]): boolean {
+  return getSettings().ytHideAi && videos.some((v) => !labels.has(v.id));
+}

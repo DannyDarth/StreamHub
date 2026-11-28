@@ -19,6 +19,7 @@ import { loadKickSlugs, parseKickInput, saveKickSlugs } from "./kick";
 import { h } from "./ui";
 import { getVersion } from "@tauri-apps/api/app";
 import * as shorts from "./shorts";
+import * as ytfilter from "./ytfilter";
 import { checkForUpdate, type Update } from "./updates";
 import * as browse from "./browse";
 import * as player from "./player";
@@ -677,6 +678,8 @@ function watchYoutube(v: yt.YtVideo) {
   render();
 }
 
+ytfilter.setUp(() => state.settings);
+
 const shortsCtx: shorts.ShortsCtx = {
   settings: () => state.settings,
   openInPlayer: (id, title) =>
@@ -689,6 +692,13 @@ const ytCtx: yt.YtCtx = {
   signIn: () => void ytSignIn(),
   watch: (v) => watchYoutube(v),
   shorts: () => shorts.view(shortsCtx),
+  settings: () => state.settings,
+  hideChannel: (id, name) => {
+    if (!state.settings.ytHiddenChannels.some((c) => c.id === id)) {
+      updateSettings({ ytHiddenChannels: [...state.settings.ytHiddenChannels, { id, name }] });
+    }
+    render();
+  },
 };
 
 function ytSubnav(): HTMLElement {
@@ -764,6 +774,52 @@ function ytSettings(): HTMLElement[] {
       "A video's comments show beside it (top comments first, loading more as you scroll). Hide comments in the player hides them for now.",
       "ytComments",
     ),
+    h("h3", {}, "Filters"),
+    checkbox(
+      "Hide AI-labelled videos",
+      "Videos YouTube labels as made or meaningfully altered with AI (\"Made with AI\") are hidden on Home, Shorts, Subscriptions, search and channel pages. YouTube only labels what creators disclose or it detects, so some AI videos still get through: hide their channel or add words below. Each video is checked once.",
+      "ytHideAi",
+    ),
+    h(
+      "label",
+      { class: "field" },
+      h("span", {}, "Hide videos with these words in the title"),
+      h("input", {
+        type: "text",
+        value: state.settings.ytHiddenWords,
+        placeholder: "ai generated, #aiart, sora",
+        onchange: (e: Event) => {
+          updateSettings({ ytHiddenWords: (e.target as HTMLInputElement).value });
+          render();
+        },
+      }),
+      h("small", { class: "muted" }, "Separate words with commas. Not case-sensitive."),
+    ),
+    h("div", { class: "field" }, h("span", {}, "Hidden channels")),
+    state.settings.ytHiddenChannels.length
+      ? h(
+          "div",
+          { class: "yt-hidden-list" },
+          ...state.settings.ytHiddenChannels.map((c) =>
+            h(
+              "span",
+              { class: "yt-hidden-chip" },
+              c.name,
+              h(
+                "button",
+                {
+                  title: `Show ${c.name} again`,
+                  onclick: () => {
+                    updateSettings({ ytHiddenChannels: state.settings.ytHiddenChannels.filter((x) => x.id !== c.id) });
+                    render();
+                  },
+                },
+                "✕",
+              ),
+            ),
+          ),
+        )
+      : h("p", { class: "muted" }, "None. Hover a video and click ⊘ Hide channel to hide one."),
     checkbox(
       "Add videos I watch to my YouTube history",
       "When you're signed in, videos you play in StreamHub show up in your YouTube watch history (and the History tab), as if you watched them on YouTube. YouTube only gets the same report its own player sends; no ads are requested.",

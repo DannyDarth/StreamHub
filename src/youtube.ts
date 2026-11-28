@@ -2,6 +2,8 @@
 // side (youtube.rs, a hidden youtube.com page); videos play in StreamHub's player (no ads).
 
 import { invoke } from "@tauri-apps/api/core";
+import * as ytfilter from "./ytfilter";
+import type { Settings } from "./types";
 import { h } from "./ui";
 
 export interface YtVideo {
@@ -46,6 +48,9 @@ export interface YtCtx {
   signIn(): void;
   watch(video: YtVideo): void;
   shorts(): HTMLElement;
+  settings(): Settings;
+  /** Hide a channel everywhere in YouTube (Settings → YouTube lists them). */
+  hideChannel(id: string, name: string): void;
 }
 
 export let nav: YtPage[] = [{ kind: "home" }];
@@ -219,10 +224,26 @@ function videoCard(ctx: YtCtx, v: YtVideo): HTMLElement {
           "+ Watch later",
         )
       : null;
+  const hide =
+    v.channelId && v.channel
+      ? h(
+          "button",
+          {
+            class: "yt-hide-channel",
+            title: `Hide ${v.channel} everywhere in StreamHub's YouTube (undo in Settings → YouTube)`,
+            onclick: (e) => {
+              e.stopPropagation();
+              ctx.hideChannel(v.channelId!, v.channel);
+            },
+          },
+          "⊘ Hide channel",
+        )
+      : null;
   return h(
     "div",
     { class: "yt-card" },
     later,
+    hide,
     h(
       "button",
       { class: "card", title: v.title, onclick: () => ctx.watch(v) },
@@ -339,12 +360,13 @@ function filtered(ctx: YtCtx): HTMLElement | null {
   const { id, name } = channelFilter;
   const entry = load(ctx, `channel:${id}`, () => invoke<YtChannelPage>("yt_channel", { id }));
   const page = entry.data as YtChannelPage | null;
+  const videos = ytfilter.visible(page?.videos ?? [], ctx.render, false);
   return h(
     "div",
     {},
     channelFilterBar(ctx),
     status(entry, `No videos from ${name}.`, (page?.videos.length ?? 0) > 0),
-    page?.videos.length ? section(`Latest from ${page.name || name}`, grid(ctx, page.videos)) : null,
+    videos.length ? section(`Latest from ${page?.name || name}`, grid(ctx, videos)) : null,
   );
 }
 
@@ -353,7 +375,7 @@ function home(ctx: YtCtx): HTMLElement {
   if (chosen) return chosen;
   const entry = load(ctx, "home", () => invoke<Feed>("yt_home"));
   const all = (entry.data as Feed | null)?.videos ?? [];
-  const videos = all;
+  const videos = ytfilter.visible(all, ctx.render);
   const live = videos.filter((v) => v.live);
   const rest = videos.filter((v) => !v.live);
   return h(
@@ -381,7 +403,7 @@ function subs(ctx: YtCtx): HTMLElement {
   if (chosen) return chosen;
   const entry = load(ctx, "subs", () => invoke<Feed>("yt_feed"));
   const all = (entry.data as Feed | null)?.videos ?? [];
-  const videos = all;
+  const videos = ytfilter.visible(all, ctx.render);
   const live = videos.filter((v) => v.live);
   const recent = videos.filter((v) => !v.live);
   if (entry.error === "not-signed-in") {
@@ -553,8 +575,9 @@ function historyCard(ctx: YtCtx, entry: Entry, v: HistoryVideo): HTMLElement {
 function search(ctx: YtCtx, q: string): HTMLElement {
   const entry = load(ctx, `search:${q}`, () => invoke<{ videos: YtVideo[]; channels: YtChannel[] }>("yt_search", { query: q }));
   const data = entry.data as { videos: YtVideo[]; channels: YtChannel[] } | null;
-  const channels = data?.channels ?? [];
-  const videos = data?.videos ?? [];
+  const hidden = new Set(ctx.settings().ytHiddenChannels.map((c) => c.id));
+  const channels = (data?.channels ?? []).filter((c) => !hidden.has(c.id));
+  const videos = ytfilter.visible(data?.videos ?? [], ctx.render);
   return h(
     "div",
     {},
@@ -605,7 +628,14 @@ function channel(ctx: YtCtx, id: string): HTMLElement {
       c.avatar ? h("img", { class: "channel-avatar", src: c.avatar, alt: "", referrerpolicy: "no-referrer" }) : h("span", { class: "channel-avatar" }),
       h("div", { class: "channel-info" }, h("h1", {}, c.name), c.description ? h("p", { class: "bio" }, c.description.slice(0, 400)) : null),
     ),
-    c.videos.length ? grid(ctx, c.videos) : h("p", { class: "empty" }, "No videos."),
+    (() => {
+      const videos = ytfilter.visible(c.videos, ctx.render, false);
+      return videos.length
+        ? grid(ctx, videos)
+        : ytfilter.checking(c.videos)
+          ? h("p", { class: "muted" }, "Loading…")
+          : h("p", { class: "empty" }, "No videos.");
+    })(),
   );
 }
 

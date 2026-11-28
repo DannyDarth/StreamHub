@@ -32,6 +32,9 @@ export const DEFAULTS: Settings = {
   audioLanguage: "en",
   ytAddToHistory: true,
   ytComments: true,
+  ytHideAi: true,
+  ytHiddenWords: "",
+  ytHiddenChannels: [],
   crPlayInWindow: false,
 };
 
