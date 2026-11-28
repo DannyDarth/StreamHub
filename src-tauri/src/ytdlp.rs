@@ -230,15 +230,18 @@ async fn run_ytdlp(
 ) -> Result<std::process::Output, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut command = Command::new(exe);
-        command.args([
-            "-J",
-            "--no-warnings",
-            "--no-playlist",
-            "--extractor-args",
-            "youtube:player_client=default,web_safari",
-        ]);
+        command.args(["-J", "--no-warnings", "--no-playlist", "--extractor-args"]);
         if let Some(cookies) = &cookies {
-            command.arg("--cookies").arg(cookies);
+            // signed in: the clients that work with a sign-in (web_safari for HLS, tv and mweb
+            // for files), and every format listed (StreamHub picks one itself), so yt-dlp doesn't
+            // stop at "Requested format is not available"
+            command
+                .arg("youtube:player_client=web_safari,tv,mweb")
+                .args(["-f", "b/bv*+ba/all", "--ignore-no-formats-error"])
+                .arg("--cookies")
+                .arg(cookies);
+        } else {
+            command.arg("youtube:player_client=default,web_safari");
         }
         command.arg(&url).stdin(Stdio::null());
         #[cfg(windows)]
