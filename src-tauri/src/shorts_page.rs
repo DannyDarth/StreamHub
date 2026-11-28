@@ -210,9 +210,9 @@ const SCRIPT: &str = r##"
   HTMLMediaElement.prototype.play = function (...args) {
     media.add(this);
     // out of sight (another StreamHub tab), or not the Short on screen: it doesn't play
+    // (one on the page that isn't on screen yet may be the next Short arriving: the check below
+    // stops it if it doesn't come into view)
     if (window.__shHidden || !this.isConnected) return Promise.resolve();
-    const shown = onScreen();
-    if (shown && shown !== this && this instanceof HTMLVideoElement) return Promise.resolve();
     return realPlay.apply(this, args);
   };
   const quiet = () => {
@@ -223,7 +223,7 @@ const SCRIPT: &str = r##"
       if (!m.paused && m !== shown) m.pause();
     }
   };
-  document.addEventListener("play", () => setTimeout(quiet, 0), true);
+  document.addEventListener("play", () => setTimeout(quiet, 400), true);
   setInterval(quiet, 300);
 
   // ---- an ad that shows anyway, or a Short that was filtered: muted and skipped ----
