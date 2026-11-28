@@ -147,6 +147,12 @@ pub fn run() {
                 let app = preload_app.clone();
                 let _ = preload_app.run_on_main_thread(move || crunchyroll::preload(&app));
             });
+            // Deno for yt-dlp's YouTube challenges is fetched in the background (first time ~40 MB)
+            let deno_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                let _ = ytdlp::ensure_deno(&deno_app).await;
+            });
 
             Ok(())
         })
