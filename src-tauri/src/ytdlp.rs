@@ -136,9 +136,28 @@ pub struct YoutubeStream {
     pub channel: String,
     /// The channel's id (UC…), when yt-dlp has it.
     pub channel_id: Option<String>,
+    /// The video's language (en, es…), when YouTube says: the video's own, or its original audio's.
+    pub language: Option<String>,
     pub live: bool,
     pub duration: Option<f64>,
     pub qualities: Vec<crate::fastplay::Quality>,
+}
+
+/// The video's language: yt-dlp's `language`, else the language of its original audio track.
+fn language(info: &Value) -> Option<String> {
+    if let Some(l) = info["language"].as_str().filter(|l| !l.is_empty()) {
+        return Some(l.to_string());
+    }
+    let formats = info["formats"].as_array()?;
+    formats.iter().find_map(|f| {
+        let original = f["format_note"]
+            .as_str()
+            .is_some_and(|n| n.contains("original"));
+        f["language"]
+            .as_str()
+            .filter(|l| original && !l.is_empty())
+            .map(str::to_string)
+    })
 }
 
 /// Pick what to play from yt-dlp's JSON: an HLS playlist (YouTube offers one to some clients, with
@@ -241,6 +260,7 @@ pub async fn yt_stream(
             .unwrap_or_default()
             .to_string(),
         channel_id: info["channel_id"].as_str().map(str::to_string),
+        language: language(&info),
         live: info["is_live"].as_bool().unwrap_or(false),
         duration: info["duration"].as_f64(),
         qualities,

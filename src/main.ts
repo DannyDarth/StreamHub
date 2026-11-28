@@ -785,6 +785,11 @@ function ytSettings(): HTMLElement[] {
       "Videos YouTube labels as made or meaningfully altered with AI (\"Made with AI\") are hidden on Home, Shorts, Subscriptions, search and channel pages. YouTube only labels what creators disclose or it detects, so some AI videos still get through: hide their channel or add words below. Each video is checked once.",
       "ytHideAi",
     ),
+    checkbox(
+      "Shorts in English only",
+      "Shorts YouTube says are in another language, or whose title is mostly in another alphabet, are skipped.",
+      "ytShortsEnglish",
+    ),
     h(
       "label",
       { class: "field" },

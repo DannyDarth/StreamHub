@@ -28,6 +28,7 @@ interface Stream {
   title: string;
   channel: string;
   channelId?: string | null;
+  language?: string | null;
 }
 
 /** A Short's video element, loading or loaded. */
@@ -48,7 +49,7 @@ interface Short {
 
 const MUTED_KEY = "streamhub.shorts.muted";
 /** How many Shorts after the one showing are loaded ahead (and how many before are kept). */
-const AHEAD = 3;
+const AHEAD = 4;
 const BEHIND = 1;
 
 let ctx: ShortsCtx | null = null;
@@ -229,6 +230,19 @@ function loadMore(): Promise<void> {
   return loadingMore;
 }
 
+/**
+ * English only (Settings → YouTube): a Short is skipped when YouTube says its language isn't
+ * English, or (when it doesn't say) its title is mostly in another alphabet.
+ */
+function notEnglish(r: Stream): boolean {
+  if (!ctx?.settings().ytShortsEnglish) return false;
+  if (r.language) return !r.language.toLowerCase().startsWith("en");
+  const letters = r.title.match(/\p{L}/gu) ?? [];
+  if (letters.length < 4) return false;
+  const latin = letters.filter((c) => /\p{Script=Latin}/u.test(c)).length;
+  return latin / letters.length < 0.7;
+}
+
 /** Find the Short's stream (yt-dlp) once, and its SponsorBlock segments. */
 function stream(s: Short): Promise<Stream> {
   if (!s.segments && ctx) {
@@ -256,6 +270,10 @@ async function prepare(s: Short): Promise<Media | null> {
   if (s.media) return s.media;
   const r = await stream(s);
   if (s.media) return s.media;
+  // it'll be skipped: don't load its video
+  if (notEnglish(r) || !ytfilter.quick([{ id: s.id, title: r.title, channel: r.channel, channelId: r.channelId ?? null }]).length) {
+    return null;
+  }
   const video = h("video", { class: "shorts-video", loop: true, playsinline: true, preload: "auto" }) as HTMLVideoElement;
   video.muted = true;
   const media: Media = { video, hls: null };
@@ -361,9 +379,10 @@ async function show() {
     window.setTimeout(() => shown === s && void go(1), 1500);
     return;
   }
-  if (shown !== s || !media) return;
-  // a hidden channel or a word you've hidden (known once the Short's details are in): skip it
-  if (s.info && !ytfilter.quick([{ id: s.id, title: s.info.title, channel: s.info.channel, channelId: s.info.channelId ?? null }]).length) {
+  if (shown !== s) return;
+  // not in English, a hidden channel or a word you've hidden (known once the Short's details are
+  // in): skip it
+  if (s.info && (notEnglish(s.info) || !ytfilter.quick([{ id: s.id, title: s.info.title, channel: s.info.channel, channelId: s.info.channelId ?? null }]).length)) {
     const at = list.indexOf(s);
     if (at >= 0) list.splice(at, 1);
     release(s);
@@ -371,6 +390,7 @@ async function show() {
     void show();
     return;
   }
+  if (!media) return;
   title.textContent = s.info?.title ?? "";
   channel.textContent = s.info?.channel ?? "";
   slot.replaceChildren(media.video);

@@ -34,6 +34,7 @@ export const DEFAULTS: Settings = {
   ytComments: true,
   ytHideAi: true,
   ytHiddenWords: "",
+  ytShortsEnglish: true,
   ytHiddenChannels: [],
   crPlayInWindow: false,
 };
