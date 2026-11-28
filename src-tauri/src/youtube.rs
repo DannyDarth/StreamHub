@@ -451,38 +451,6 @@ const HOME: &str = r#"
   return { status: 200, items: { videos: collect(r.data).videos, next: nextPage(r.data) } };
 "#;
 
-/// Shorts, one batch at a time: `{ shorts: [{ id, thumb }], next }`. The first batch starts a fresh
-/// sequence (personal when signed in); `next` continues it. Only real Shorts entries are kept.
-const SHORTS: &str = r#"
-  const token = __TOKEN__;
-  const signedIn = Boolean(cookie("SAPISID") || cookie("__Secure-3PAPISID"));
-  const shorts = [];
-  const seen = new Set();
-  const add = (cmd) => {
-    const e = cmd && cmd.reelWatchEndpoint;
-    if (!e || typeof e.videoId !== "string" || !/^[A-Za-z0-9_-]{11}$/.test(e.videoId) || seen.has(e.videoId)) return;
-    // Shorts ads come in the same list, marked with adClientParams (what ad blockers prune): left out
-    if (e.adClientParams || Object.keys(e).some((k) => /^ad[A-Z]/.test(k)) || (cmd.commandMetadata && /adurl|pagead|googleadservices/.test(JSON.stringify(cmd.commandMetadata)))) return;
-    seen.add(e.videoId);
-    shorts.push({ id: e.videoId, thumb: `https://i.ytimg.com/vi/${e.videoId}/oardefault.jpg` });
-  };
-  let sequence = token;
-  if (!sequence) {
-    const first = await api("reel/reel_item_watch", { params: "CA8%3D", disablePlayerResponse: true, inputType: "REEL_WATCH_INPUT_TYPE_SEEDLESS" }, signedIn);
-    if (first.status !== 200) return { status: first.status };
-    add(first.data.replacementEndpoint);
-    sequence = first.data.sequenceContinuation;
-    if (!sequence) return { status: 200, items: { shorts, next: null } };
-  }
-  const r = await api("reel/reel_watch_sequence", { sequenceParams: sequence }, signedIn);
-  if (r.status !== 200) return { status: r.status };
-  for (const entry of r.data.entries || []) add(entry.command);
-  const next = r.data.continuationEndpoint && r.data.continuationEndpoint.continuationCommand
-    ? r.data.continuationEndpoint.continuationCommand.token
-    : null;
-  return { status: 200, items: { shorts, next } };
-"#;
-
 /// Which videos YouTube labels as made or meaningfully altered with AI: `{ <id>: true|false }`.
 /// The label is the "How this was made" section pointing at YouTube's altered or synthetic content
 /// page (help answer 15447836; "Auto-dubbed" points elsewhere). Six videos at a time.
@@ -508,36 +476,6 @@ const AI_CHECK: &str = r#"
     }
   };
   await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
-  return { status: 200, items: out };
-"#;
-
-/// Shorts' details without yt-dlp (YouTube's own player data, a light request):
-/// `{ <id>: { title, channel, channelId, spoken } }`; `spoken` is the language YouTube's automatic
-/// captions heard. Lets the Shorts tab skip Shorts before they're ever looked up with yt-dlp.
-const SHORT_INFO: &str = r#"
-  const ids = __IDS__;
-  const out = {};
-  let i = 0;
-  const worker = async () => {
-    while (i < ids.length) {
-      const id = ids[i++];
-      try {
-        const r = await api("player", { videoId: id, contentCheckOk: true, racyCheckOk: true }, false);
-        if (r.status !== 200) continue;
-        const d = r.data.videoDetails || {};
-        const tracks = (((r.data.captions || {}).playerCaptionsTracklistRenderer || {}).captionTracks) || [];
-        const asr = tracks.find((t) => t.kind === "asr");
-        out[id] = {
-          title: d.title || "",
-          channel: d.author || "",
-          channelId: d.channelId || null,
-          spoken: asr ? asr.languageCode : null,
-          description: (d.shortDescription || "").slice(0, 400),
-        };
-      } catch (e) {}
-    }
-  };
-  await Promise.all([worker(), worker(), worker(), worker()]);
   return { status: 200, items: out };
 "#;
 
@@ -726,28 +664,6 @@ fn with_token(script: &str, token: Option<String>) -> Result<String, String> {
     Ok(script.replace("__TOKEN__", &serde_json::to_string(&token).unwrap()))
 }
 
-/// Shorts' title, channel and spoken language, without yt-dlp: `{ <id>: {…} }`.
-#[tauri::command]
-pub async fn yt_short_info(app: AppHandle, ids: Vec<String>) -> Result<Value, String> {
-    if ids.is_empty() || ids.len() > 60 {
-        return Err("Invalid list".into());
-    }
-    let valid = |id: &String| {
-        id.len() == 11
-            && id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    };
-    if !ids.iter().all(valid) {
-        return Err("Invalid video".into());
-    }
-    run(
-        &app,
-        &SHORT_INFO.replace("__IDS__", &serde_json::to_string(&ids).unwrap()),
-    )
-    .await
-}
-
 /// Which of these videos YouTube labels as made with AI: `{ <id>: bool }` (missing: couldn't tell).
 #[tauri::command]
 pub async fn yt_ai_check(app: AppHandle, ids: Vec<String>) -> Result<Value, String> {
@@ -879,12 +795,6 @@ pub async fn yt_history_remove(app: AppHandle, token: String) -> Result<Value, S
 #[tauri::command]
 pub async fn yt_home(app: AppHandle, token: Option<String>) -> Result<Value, String> {
     run(&app, &with_token(HOME, token)?).await
-}
-
-/// A batch of Shorts: `{ shorts: [{ id, thumb }], next }`.
-#[tauri::command]
-pub async fn yt_shorts(app: AppHandle, token: Option<String>) -> Result<Value, String> {
-    run(&app, &with_token(SHORTS, token)?).await
 }
 
 /// Search YouTube: `{ videos, channels }`.
