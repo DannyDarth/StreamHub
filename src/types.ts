@@ -71,7 +71,7 @@ export interface Settings {
   ytHideAi: boolean;
   /** YouTube: hide videos whose title has one of these words (comma-separated). */
   ytHiddenWords: string;
-  /** YouTube Shorts: only Shorts in English. */
+  /** YouTube: English only (Home, Shorts, Subscriptions, search). */
   ytShortsEnglish: boolean;
   /** YouTube: channels hidden everywhere. */
   ytHiddenChannels: { id: string; name: string }[];

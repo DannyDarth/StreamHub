@@ -783,8 +783,8 @@ function ytSettings(): HTMLElement[] {
       "ytHideAi",
     ),
     checkbox(
-      "Shorts in English only",
-      "Shorts whose title and description aren't in English (another alphabet, or mostly other languages' words) are left out.",
+      "English only",
+      "Videos and Shorts whose title isn't in English (another alphabet, accented letters, or mostly other languages' words, hashtags included) are hidden on Home, Shorts, Subscriptions and search. Some English titles that are mostly names may be hidden too.",
       "ytShortsEnglish",
     ),
     h(
