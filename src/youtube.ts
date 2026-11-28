@@ -310,10 +310,24 @@ export function dayLabel(published: string, now = new Date()): string {
   return "Last week";
 }
 
-/** Videos grouped by day, in feed order (newest first). */
+/** How old a video is, in seconds, from YouTube's "3 hours ago" text: upcoming ones first (-1),
+ * ones without an age last. */
+export function ageSeconds(published: string): number {
+  if (/scheduled|premieres|upcoming/i.test(published)) return -1;
+  const m = /(\d+)\s*(second|minute|hour|day|week|month|year)/i.exec(published);
+  if (!m) return Number.MAX_SAFE_INTEGER;
+  const unit: Record<string, number> = { second: 1, minute: 60, hour: 3600, day: 86400, week: 604800, month: 2629800, year: 31557600 };
+  return Number(m[1]) * unit[m[2].toLowerCase()];
+}
+
+/** Videos grouped by day, newest first (YouTube's list isn't always in date order). */
 function byDay(ctx: YtCtx, videos: YtVideo[]): HTMLElement[] {
   const groups = new Map<string, YtVideo[]>();
-  for (const v of videos) {
+  const sorted = videos
+    .map((v, i) => ({ v, i, age: ageSeconds(v.published) }))
+    .sort((a, b) => a.age - b.age || a.i - b.i)
+    .map((x) => x.v);
+  for (const v of sorted) {
     const label = dayLabel(v.published);
     groups.set(label, [...(groups.get(label) ?? []), v]);
   }
