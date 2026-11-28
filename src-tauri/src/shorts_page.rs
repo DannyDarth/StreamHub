@@ -196,22 +196,35 @@ const SCRIPT: &str = r##"
   const addButton = () => document.body && !hideButton.isConnected && document.body.appendChild(hideButton);
   setInterval(addButton, 1000);
 
-  // ---- one Short's sound at a time: when a video starts, every other one stops ----
-  document.addEventListener("play", (e) => {
-    const playing = e.target;
-    if (!(playing instanceof HTMLVideoElement)) return;
-    // out of sight (another StreamHub tab): nothing plays
-    if (window.__shHidden) { playing.pause(); return; }
-    for (const v of document.querySelectorAll("video")) if (v !== playing && !v.paused) v.pause();
-  }, true);
-  setInterval(() => {
-    const playing = [...document.querySelectorAll("video")].filter((v) => !v.paused);
-    if (window.__shHidden) { for (const v of playing) v.pause(); return; }
-    if (playing.length < 2) return;
-    // keep the one on screen
-    const onScreen = playing.find((v) => { const r = v.getBoundingClientRect(); return r.width > 0 && r.top < innerHeight / 2 && r.bottom > innerHeight / 2; }) || playing[0];
-    for (const v of playing) if (v !== onScreen) v.pause();
-  }, 500);
+  // ---- one Short's sound at a time ----
+  // Every video and audio player YouTube starts is kept track of, also ones that aren't on the page
+  // (YouTube readies the next Short in a player of its own, and that one could play too): only the
+  // Short on screen plays.
+  const media = new Set();
+  const onScreen = () =>
+    [...document.querySelectorAll("video")].find((v) => {
+      const r = v.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.top < innerHeight / 2 && r.bottom > innerHeight / 2;
+    }) || null;
+  const realPlay = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function (...args) {
+    media.add(this);
+    // out of sight (another StreamHub tab), or not the Short on screen: it doesn't play
+    if (window.__shHidden || !this.isConnected) return Promise.resolve();
+    const shown = onScreen();
+    if (shown && shown !== this && this instanceof HTMLVideoElement) return Promise.resolve();
+    return realPlay.apply(this, args);
+  };
+  const quiet = () => {
+    for (const v of document.querySelectorAll("video, audio")) media.add(v);
+    const shown = window.__shHidden ? null : onScreen();
+    for (const m of media) {
+      if (!m.isConnected && m.paused) { media.delete(m); continue; }
+      if (!m.paused && m !== shown) m.pause();
+    }
+  };
+  document.addEventListener("play", () => setTimeout(quiet, 0), true);
+  setInterval(quiet, 300);
 
   // ---- an ad that shows anyway, or a Short that was filtered: muted and skipped ----
   const next = () => {
