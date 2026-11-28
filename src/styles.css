@@ -680,3 +680,4 @@ body.player-full { overflow: hidden; }
 .shorts-controls { display: flex; flex-direction: column; gap: 10px; }
 .shorts-btn { width: 44px; height: 44px; border-radius: 50%; border: none; background: #2a2a40; color: #fff; font-size: 17px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
 .shorts-btn:hover { background: #3a3a55; }
+.shorts-volume { writing-mode: vertical-lr; direction: rtl; width: 44px; height: 110px; margin: 0; accent-color: #ff3b3b; cursor: pointer; }

@@ -65,6 +65,9 @@ let feedError = "";
 let shown: Short | null = null;
 let lastWheel = 0;
 let muted = localStorage.getItem(MUTED_KEY) === "1";
+const VOLUME_KEY = "streamhub.shorts.volume";
+/** 0–1; starts at half (Shorts are often very loud). */
+let volume = Math.min(1, Math.max(0, Number(localStorage.getItem(VOLUME_KEY) ?? "0.5") || 0));
 /** Paused because the tab was left (so coming back plays again); a pause by you stays. */
 let autoPaused = false;
 
@@ -75,7 +78,24 @@ const channel = h("div", { class: "shorts-channel" });
 const bar = h("div", { class: "shorts-progress-fill" });
 const notice = h("div", { class: "shorts-notice" });
 const toastEl = h("div", { class: "shorts-toast" });
-const muteBtn = h("button", { class: "shorts-btn", title: "Sound on/off (M)", onclick: () => toggleMute() });
+const muteBtn = h("button", { class: "shorts-btn", title: "Sound on/off (M); volume: ← → or the slider", onclick: () => toggleMute() });
+const volumeSlider = h("input", {
+  class: "shorts-volume",
+  type: "range",
+  min: "0",
+  max: "100",
+  step: "1",
+  value: String(Math.round(volume * 100)),
+  title: "Volume",
+  "aria-label": "Volume",
+  oninput: (e: Event) => setVolume(Number((e.target as HTMLInputElement).value) / 100),
+}) as HTMLInputElement;
+volumeSlider.addEventListener("wheel", (e) => {
+  // the wheel over the slider turns the volume instead of moving to the next Short
+  e.preventDefault();
+  e.stopPropagation();
+  setVolume(Math.min(1, Math.max(0, volume + (e.deltaY < 0 ? 0.05 : -0.05))));
+}, { passive: false });
 const stage = h(
   "div",
   { class: "shorts-stage" },
@@ -96,6 +116,7 @@ const root = h(
     h("button", { class: "shorts-btn", title: "Previous Short (↑)", onclick: () => void go(-1) }, "▲"),
     h("button", { class: "shorts-btn", title: "Next Short (↓)", onclick: () => void go(1) }, "▼"),
     muteBtn,
+    volumeSlider,
     h("button", { class: "shorts-btn", title: "Copy the link", onclick: () => share() }, "⤴"),
     h("button", { class: "shorts-btn", title: "Hide this channel (its Shorts and videos stop showing)", onclick: () => hideChannel() }, "⊘"),
     h(
@@ -139,6 +160,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowDown") void go(1);
   else if (e.key === "ArrowUp") void go(-1);
   else if (e.key === "m" || e.key === "M") toggleMute();
+  else if (e.key === "ArrowLeft" || e.key === "-") setVolume(Math.max(0, volume - 0.1));
+  else if (e.key === "ArrowRight" || e.key === "+" || e.key === "=") setVolume(Math.min(1, volume + 0.1));
   else if (e.key === " ") togglePause();
   else return;
   e.preventDefault();
@@ -166,6 +189,16 @@ function toast(text: string) {
 
 function updateMute() {
   muteBtn.textContent = muted ? "🔇" : "🔊";
+}
+
+function setVolume(v: number) {
+  volume = v;
+  localStorage.setItem(VOLUME_KEY, String(v));
+  volumeSlider.value = String(Math.round(v * 100));
+  const a = active();
+  if (a) a.volume = v;
+  // turning it up turns the sound on
+  if (v > 0 && muted) toggleMute();
 }
 
 function toggleMute() {
@@ -459,6 +492,7 @@ async function show() {
   slot.replaceChildren(media.video);
   media.video.currentTime = 0;
   media.video.muted = muted;
+  media.video.volume = volume;
   if (media.video.readyState >= 2) {
     setNotice("");
     poster.classList.add("hidden");
