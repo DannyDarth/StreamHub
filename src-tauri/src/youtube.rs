@@ -451,34 +451,32 @@ const HOME: &str = r#"
   return { status: 200, items: { videos: collect(r.data).videos, next: nextPage(r.data) } };
 "#;
 
-/// Shorts, one batch at a time: `{ shorts: [{ id, thumb }], next }`. The first batch starts a fresh
-/// sequence (personal when signed in); `next` continues it. Only real Shorts entries are kept.
-const SHORTS: &str = r#"
-  const token = __TOKEN__;
-  const signedIn = Boolean(cookie("SAPISID") || cookie("__Secure-3PAPISID"));
-  const shorts = [];
-  const seen = new Set();
-  const add = (cmd) => {
-    const e = cmd && cmd.reelWatchEndpoint;
-    if (!e || typeof e.videoId !== "string" || !/^[A-Za-z0-9_-]{11}$/.test(e.videoId) || seen.has(e.videoId)) return;
-    seen.add(e.videoId);
-    shorts.push({ id: e.videoId, thumb: `https://i.ytimg.com/vi/${e.videoId}/oardefault.jpg` });
+/// Which videos YouTube labels as made or meaningfully altered with AI: `{ <id>: true|false }`.
+/// The label is the "How this was made" section pointing at YouTube's altered or synthetic content
+/// page (help answer 15447836; "Auto-dubbed" points elsewhere). Six videos at a time.
+const AI_CHECK: &str = r#"
+  const ids = __IDS__;
+  const out = {};
+  const marked = (node) => {
+    if (!node || typeof node !== "object") return false;
+    if (node.howThisWasMadeSectionViewModel) {
+      return /answer\/15447836/.test(JSON.stringify(node.howThisWasMadeSectionViewModel));
+    }
+    for (const k in node) if (marked(node[k])) return true;
+    return false;
   };
-  let sequence = token;
-  if (!sequence) {
-    const first = await api("reel/reel_item_watch", { params: "CA8%3D", disablePlayerResponse: true, inputType: "REEL_WATCH_INPUT_TYPE_SEEDLESS" }, signedIn);
-    if (first.status !== 200) return { status: first.status };
-    add(first.data.replacementEndpoint);
-    sequence = first.data.sequenceContinuation;
-    if (!sequence) return { status: 200, items: { shorts, next: null } };
-  }
-  const r = await api("reel/reel_watch_sequence", { sequenceParams: sequence }, signedIn);
-  if (r.status !== 200) return { status: r.status };
-  for (const entry of r.data.entries || []) add(entry.command);
-  const next = r.data.continuationEndpoint && r.data.continuationEndpoint.continuationCommand
-    ? r.data.continuationEndpoint.continuationCommand.token
-    : null;
-  return { status: 200, items: { shorts, next } };
+  let i = 0;
+  const worker = async () => {
+    while (i < ids.length) {
+      const id = ids[i++];
+      try {
+        const r = await api("next", { videoId: id }, false);
+        if (r.status === 200) out[id] = marked(r.data);
+      } catch (e) {}
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
+  return { status: 200, items: out };
 "#;
 
 const SEARCH: &str = r#"
@@ -530,6 +528,46 @@ fn fetcher_navigation(app: &AppHandle, url: &tauri::Url) -> bool {
         return false;
     }
     url.scheme() == "https" && url.host_str() == Some("www.youtube.com")
+}
+
+/// Your YouTube sign-in (the hidden YouTube page's cookies) as a cookies file for yt-dlp, for when
+/// YouTube asks it to prove it isn't a bot. None when you aren't signed in. The caller deletes it.
+pub async fn cookies_file(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let window = ensure_window(app).ok()?;
+    let url: tauri::Url = "https://www.youtube.com/".parse().ok()?;
+    let cookies = window.cookies_for_url(url).ok()?;
+    if !cookies.iter().any(|c| c.name().ends_with("SAPISID")) {
+        return None;
+    }
+    let expires = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() + 3600)
+        .unwrap_or(0);
+    let mut text = String::from("# Netscape HTTP Cookie File\n");
+    for c in &cookies {
+        let domain = c.domain().unwrap_or(".youtube.com");
+        let domain = if domain.starts_with('.') {
+            domain.to_string()
+        } else {
+            format!(".{domain}")
+        };
+        text.push_str(&format!(
+            "{domain}\tTRUE\t{}\t{}\t{expires}\t{}\t{}\n",
+            c.path().unwrap_or("/"),
+            if c.secure().unwrap_or(false) {
+                "TRUE"
+            } else {
+                "FALSE"
+            },
+            c.name(),
+            c.value()
+        ));
+    }
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("streamhub-yt-{}-{n}.txt", std::process::id()));
+    std::fs::write(&path, text).ok()?;
+    Some(path)
 }
 
 fn ensure_window(app: &AppHandle) -> Result<WebviewWindow, String> {
@@ -624,6 +662,28 @@ fn with_token(script: &str, token: Option<String>) -> Result<String, String> {
         t => t,
     };
     Ok(script.replace("__TOKEN__", &serde_json::to_string(&token).unwrap()))
+}
+
+/// Which of these videos YouTube labels as made with AI: `{ <id>: bool }` (missing: couldn't tell).
+#[tauri::command]
+pub async fn yt_ai_check(app: AppHandle, ids: Vec<String>) -> Result<Value, String> {
+    if ids.is_empty() || ids.len() > 60 {
+        return Err("Invalid list".into());
+    }
+    let valid = |id: &String| {
+        id.len() == 11
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    if !ids.iter().all(valid) {
+        return Err("Invalid video".into());
+    }
+    run(
+        &app,
+        &AI_CHECK.replace("__IDS__", &serde_json::to_string(&ids).unwrap()),
+    )
+    .await
 }
 
 /// New videos and live streams from the signed-in account's subscriptions, a page at a time:
@@ -735,12 +795,6 @@ pub async fn yt_history_remove(app: AppHandle, token: String) -> Result<Value, S
 #[tauri::command]
 pub async fn yt_home(app: AppHandle, token: Option<String>) -> Result<Value, String> {
     run(&app, &with_token(HOME, token)?).await
-}
-
-/// A batch of Shorts: `{ shorts: [{ id, thumb }], next }`.
-#[tauri::command]
-pub async fn yt_shorts(app: AppHandle, token: Option<String>) -> Result<Value, String> {
-    run(&app, &with_token(SHORTS, token)?).await
 }
 
 /// Search YouTube: `{ videos, channels }`.

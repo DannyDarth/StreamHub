@@ -5,6 +5,7 @@ mod chat;
 mod crunchyroll;
 mod fastplay;
 mod kick;
+mod shorts_page;
 mod streamlink;
 mod updater;
 mod youtube;
@@ -36,6 +37,11 @@ fn show_main(app: &AppHandle) {
 
 pub fn run() {
     tauri::Builder::default()
+        // first: a second StreamHub stops here and the one already running comes forward (from
+        // the tray too)
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app);
+        }))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         // the in-app player's playlists and video come through StreamHub (see fastplay.rs)
@@ -64,6 +70,9 @@ pub fn run() {
             chat::open_chat,
             chat::close_chat,
             crunchyroll::cr_show,
+            shorts_page::ys_show,
+            shorts_page::ys_hide,
+            shorts_page::ys_reload,
             crunchyroll::cr_hide,
             crunchyroll::cr_action,
             crunchyroll::cr_new_tab,
@@ -77,7 +86,7 @@ pub fn run() {
             youtube::yt_account,
             youtube::yt_feed,
             youtube::yt_home,
-            youtube::yt_shorts,
+            youtube::yt_ai_check,
             youtube::yt_history,
             youtube::yt_history_remove,
             youtube::yt_mark_watched,
@@ -137,6 +146,12 @@ pub fn run() {
                 tokio::time::sleep(std::time::Duration::from_secs(8)).await;
                 let app = preload_app.clone();
                 let _ = preload_app.run_on_main_thread(move || crunchyroll::preload(&app));
+            });
+            // Deno for yt-dlp's YouTube challenges is fetched in the background (first time ~40 MB)
+            let deno_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                let _ = ytdlp::ensure_deno(&deno_app).await;
             });
 
             Ok(())

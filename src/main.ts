@@ -18,7 +18,8 @@ import { AuthError, followedLive, validateToken } from "./twitch";
 import { loadKickSlugs, parseKickInput, saveKickSlugs } from "./kick";
 import { h } from "./ui";
 import { getVersion } from "@tauri-apps/api/app";
-import * as shorts from "./shorts";
+import * as ytfilter from "./ytfilter";
+import * as shortsPage from "./shortspage";
 import { checkForUpdate, type Update } from "./updates";
 import * as browse from "./browse";
 import * as player from "./player";
@@ -669,7 +670,6 @@ async function ytSignOut() {
 
 function watchYoutube(v: yt.YtVideo) {
   state.error = "";
-  shorts.pause();
   for (const [oldId, p] of state.playing) if (p.inApp) state.playing.delete(oldId);
   player.resumeHint(v.id, v.resume ?? 0);
   const id = player.open("youtube", v.id, v.title);
@@ -677,18 +677,30 @@ function watchYoutube(v: yt.YtVideo) {
   render();
 }
 
-const shortsCtx: shorts.ShortsCtx = {
-  settings: () => state.settings,
-  openInPlayer: (id, title) =>
-    watchYoutube({ id, title, channel: "", channelId: null, live: false, duration: "", published: "", views: "", avatar: null }),
-};
+ytfilter.setUp(() => state.settings);
+shortsPage.setUp(
+  () => state.settings,
+  (id, name) => {
+    if (!state.settings.ytHiddenChannels.some((c) => c.id === id)) {
+      updateSettings({ ytHiddenChannels: [...state.settings.ytHiddenChannels, { id, name }] });
+    }
+  },
+);
+
 
 const ytCtx: yt.YtCtx = {
   render: () => render(),
   account: () => state.ytAccount,
   signIn: () => void ytSignIn(),
   watch: (v) => watchYoutube(v),
-  shorts: () => shorts.view(shortsCtx),
+  shorts: () => shortsPage.view(),
+  settings: () => state.settings,
+  hideChannel: (id, name) => {
+    if (!state.settings.ytHiddenChannels.some((c) => c.id === id)) {
+      updateSettings({ ytHiddenChannels: [...state.settings.ytHiddenChannels, { id, name }] });
+    }
+    render();
+  },
 };
 
 function ytSubnav(): HTMLElement {
@@ -722,7 +734,7 @@ function ytSubnav(): HTMLElement {
       { class: `sub${page.kind === "later" ? " active" : ""}`, onclick: () => { yt.go({ kind: "later" }); render(); } },
       "Watch later",
     ),
-    h("button", { class: "small push", onclick: () => { if (page.kind === "shorts") shorts.refresh(); else yt.refresh(); render(); } }, "Refresh"),
+    h("button", { class: "small push", onclick: () => { if (page.kind === "shorts") shortsPage.refresh(); else yt.refresh(); render(); } }, "Refresh"),
   );
 }
 
@@ -764,6 +776,57 @@ function ytSettings(): HTMLElement[] {
       "A video's comments show beside it (top comments first, loading more as you scroll). Hide comments in the player hides them for now.",
       "ytComments",
     ),
+    h("h3", {}, "Filters"),
+    checkbox(
+      "Hide AI-labelled videos",
+      "Videos YouTube labels as made or meaningfully altered with AI (\"Made with AI\") are hidden on Home, Shorts, Subscriptions, search and channel pages. YouTube only labels what creators disclose or it detects, so some AI videos still get through: hide their channel or add words below. Each video is checked once.",
+      "ytHideAi",
+    ),
+    checkbox(
+      "Shorts in English only",
+      "Shorts whose title and description aren't in English (another alphabet, or mostly other languages' words) are left out.",
+      "ytShortsEnglish",
+    ),
+    h(
+      "label",
+      { class: "field" },
+      h("span", {}, "Hide videos with these words in the title"),
+      h("input", {
+        type: "text",
+        value: state.settings.ytHiddenWords,
+        placeholder: "ai generated, #aiart, sora",
+        onchange: (e: Event) => {
+          updateSettings({ ytHiddenWords: (e.target as HTMLInputElement).value });
+          render();
+        },
+      }),
+      h("small", { class: "muted" }, "Separate words with commas. Not case-sensitive."),
+    ),
+    h("div", { class: "field" }, h("span", {}, "Hidden channels")),
+    state.settings.ytHiddenChannels.length
+      ? h(
+          "div",
+          { class: "yt-hidden-list" },
+          ...state.settings.ytHiddenChannels.map((c) =>
+            h(
+              "span",
+              { class: "yt-hidden-chip" },
+              c.name,
+              h(
+                "button",
+                {
+                  title: `Show ${c.name} again`,
+                  onclick: () => {
+                    updateSettings({ ytHiddenChannels: state.settings.ytHiddenChannels.filter((x) => x.id !== c.id) });
+                    render();
+                  },
+                },
+                "✕",
+              ),
+            ),
+          ),
+        )
+      : h("p", { class: "muted" }, "None. Hover a video and click ⊘ Hide channel to hide one."),
     checkbox(
       "Add videos I watch to my YouTube history",
       "When you're signed in, videos you play in StreamHub show up in your YouTube watch history (and the History tab), as if you watched them on YouTube. YouTube only gets the same report its own player sends; no ads are requested.",
@@ -1516,8 +1579,6 @@ function render() {
           ? crunchyrollView()
           : state.view === "youtube"
           ? (() => {
-              // the Shorts tab gets its first Shorts ready while you're elsewhere in YouTube
-              shorts.warmUp(shortsCtx);
               const main = h("main", {}, yt.content(ytCtx));
               main.prepend(ytSubnav());
               return main;
@@ -1550,7 +1611,6 @@ function render() {
     body,
     chatBar ?? "",
   );
-  shorts.pauseIfHidden();
   if (scroll !== null && window.scrollY !== scroll) window.scrollTo(0, scroll);
   if (searchFocused) {
     const search = document.getElementById("search") as HTMLInputElement | null;
