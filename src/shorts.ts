@@ -29,6 +29,7 @@ interface Stream {
   channel: string;
   channelId?: string | null;
   language?: string | null;
+  description?: string;
 }
 
 /** A Short's video element, loading or loaded. */
@@ -230,17 +231,38 @@ function loadMore(): Promise<void> {
   return loadingMore;
 }
 
+// Common words, to tell English text from other languages written in the same letters.
+const ENGLISH = new Set(
+  "the a an and or but is are was were be been to of in on at for with this that these those it its you your i my me we our they their he she his her what how why when who not no yes do does did can will just so if all get got have has had from by about out up like one new day time love when here there more most best video watch wait vs how top first make made try trying funny cute food cat dog life world people man woman girl boy guy kids baby game car house never ever every only really now today still after before over why perfect satisfying amazing insane crazy part challenge prank fail win epic real good bad big little old back look see know think want need go going come take give say said don didn isn won t s m ll ve re skills shorts tutorial tips hack hacks recipe home work school family friend friends mom dad wife husband would could should than then them him us".split(" "),
+);
+const FOREIGN = new Set(
+  "el la los las un una unos y o pero es son fue ser de del en con por para que qué como cómo cuando muy más mi tu su sus nuestro lo le se no sí ya hay este esta eso aquí pra não é você eu meu minha uma com por isso essa esse mais muito também le les des du et est sont avec pour dans sur pas je tu il elle nous vous ce cette qui quoi der die das und ist sind mit für nicht ich du ein eine auf zu im den dem il lo gli e è sono di da per che non io tu ma nel della degli del ve bir bu ne ile için çok ben sen ya da ang ng mga sa na at ay ko mo siya hindi ako ikaw yang dan di ini itu tidak saya kamu apa ada untuk dengan".split(" "),
+);
+
 /**
- * English only (Settings → YouTube): a Short is skipped when YouTube says its language isn't
- * English, or (when it doesn't say) its title is mostly in another alphabet.
+ * English only (Settings → YouTube): a Short is skipped unless it looks English. YouTube's own
+ * language for it decides when there is one (the video's, its captions' or its audio's);
+ * otherwise its title and description must have English words and not mostly another language's
+ * words, letters or alphabet.
  */
 function notEnglish(r: Stream): boolean {
   if (!ctx?.settings().ytShortsEnglish) return false;
   if (r.language) return !r.language.toLowerCase().startsWith("en");
-  const letters = r.title.match(/\p{L}/gu) ?? [];
-  if (letters.length < 4) return false;
-  const latin = letters.filter((c) => /\p{Script=Latin}/u.test(c)).length;
-  return latin / letters.length < 0.7;
+  const text = `${r.title} ${r.description ?? ""}`.replace(/https?:\/\/\S+/g, " ").replace(/[#@]\S+/g, " ");
+  const letters = text.match(/\p{L}/gu) ?? [];
+  if (letters.length >= 4) {
+    const latin = letters.filter((c) => /\p{Script=Latin}/u.test(c)).length;
+    if (latin / letters.length < 0.8) return true;
+    // ñ, ã, ç, ß, accented vowels…: rare in English
+    const marked = letters.filter((c) => /[^a-zA-Z]/.test(c) && /\p{Script=Latin}/u.test(c)).length;
+    if (marked / letters.length > 0.02) return true;
+  }
+  const words = text.toLowerCase().match(/\p{L}+/gu) ?? [];
+  const english = words.filter((w) => ENGLISH.has(w)).length;
+  const foreign = words.filter((w) => FOREIGN.has(w) && !ENGLISH.has(w)).length;
+  if (foreign > english) return true;
+  // a few words and not one of them English: not English
+  return words.length >= 4 && english === 0;
 }
 
 /** Find the Short's stream (yt-dlp) once, and its SponsorBlock segments. */

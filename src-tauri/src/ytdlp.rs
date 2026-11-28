@@ -136,17 +136,26 @@ pub struct YoutubeStream {
     pub channel: String,
     /// The channel's id (UC…), when yt-dlp has it.
     pub channel_id: Option<String>,
-    /// The video's language (en, es…), when YouTube says: the video's own, or its original audio's.
+    /// The video's language (en, es…), when YouTube says: the video's own, the one its automatic
+    /// captions heard, or its original audio's.
     pub language: Option<String>,
+    /// The start of the description (Shorts: to tell its language when YouTube doesn't say).
+    pub description: String,
     pub live: bool,
     pub duration: Option<f64>,
     pub qualities: Vec<crate::fastplay::Quality>,
 }
 
-/// The video's language: yt-dlp's `language`, else the language of its original audio track.
+/// The video's language: yt-dlp's `language`, else the language YouTube's automatic captions heard
+/// (the "<lang>-orig" track), else the language of its original audio track.
 fn language(info: &Value) -> Option<String> {
     if let Some(l) = info["language"].as_str().filter(|l| !l.is_empty()) {
         return Some(l.to_string());
+    }
+    if let Some(captions) = info["automatic_captions"].as_object() {
+        if let Some(key) = captions.keys().find(|k| k.ends_with("-orig")) {
+            return Some(key.trim_end_matches("-orig").to_string());
+        }
     }
     let formats = info["formats"].as_array()?;
     formats.iter().find_map(|f| {
@@ -261,6 +270,12 @@ pub async fn yt_stream(
             .to_string(),
         channel_id: info["channel_id"].as_str().map(str::to_string),
         language: language(&info),
+        description: info["description"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(400)
+            .collect(),
         live: info["is_live"].as_bool().unwrap_or(false),
         duration: info["duration"].as_f64(),
         qualities,
