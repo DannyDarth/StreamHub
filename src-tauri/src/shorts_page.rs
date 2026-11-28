@@ -200,10 +200,13 @@ const SCRIPT: &str = r##"
   document.addEventListener("play", (e) => {
     const playing = e.target;
     if (!(playing instanceof HTMLVideoElement)) return;
+    // out of sight (another StreamHub tab): nothing plays
+    if (window.__shHidden) { playing.pause(); return; }
     for (const v of document.querySelectorAll("video")) if (v !== playing && !v.paused) v.pause();
   }, true);
   setInterval(() => {
     const playing = [...document.querySelectorAll("video")].filter((v) => !v.paused);
+    if (window.__shHidden) { for (const v of playing) v.pause(); return; }
     if (playing.length < 2) return;
     // keep the one on screen
     const onScreen = playing.find((v) => { const r = v.getBoundingClientRect(); return r.width > 0 && r.top < innerHeight / 2 && r.bottom > innerHeight / 2; }) || playing[0];
@@ -218,6 +221,7 @@ const SCRIPT: &str = r##"
   };
   let skipping = 0;
   setInterval(() => {
+    if (window.__shHidden) return;
     // stay on the Shorts
     if (!location.pathname.startsWith("/shorts")) {
       location.replace("/shorts");
@@ -239,6 +243,18 @@ const SCRIPT: &str = r##"
   }, 300);
 })();
 "##;
+
+/// Back in sight: the Short on screen plays again.
+const SHOWN_AGAIN: &str = r#"
+if (window.__shHidden) {
+  window.__shHidden = false;
+  const onScreen = [...document.querySelectorAll("video")].find((v) => {
+    const r = v.getBoundingClientRect();
+    return r.width > 0 && r.top < innerHeight / 2 && r.bottom > innerHeight / 2;
+  });
+  if (onScreen) onScreen.play().catch(() => {});
+}
+"#;
 
 fn allowed(url: &Url) -> bool {
     let Some(host) = url.host_str() else {
@@ -273,7 +289,7 @@ pub async fn ys_show(
     if let Some(page) = page(&app) {
         let _ = page.set_position(LogicalPosition::new(x, y));
         let _ = page.set_size(LogicalSize::new(width, height));
-        let _ = page.eval(&set);
+        let _ = page.eval(&format!("{set}\n{SHOWN_AGAIN}"));
         return Ok(());
     }
     if CREATING.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -342,7 +358,9 @@ fn make(app: &AppHandle, x: f64, y: f64, width: f64, height: f64, set: &str) -> 
 #[tauri::command]
 pub async fn ys_hide(app: AppHandle) -> Result<(), String> {
     if let Some(page) = page(&app) {
-        let _ = page.eval("for (const v of document.querySelectorAll('video')) v.pause();");
+        let _ = page.eval(
+            "window.__shHidden = true; for (const v of document.querySelectorAll('video')) v.pause();",
+        );
         let _ = page.set_position(LogicalPosition::new(-20_000.0, 0.0));
     }
     Ok(())
