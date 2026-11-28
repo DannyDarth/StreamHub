@@ -660,11 +660,20 @@ pub async fn yt_ai_check(app: AppHandle, ids: Vec<String>) -> Result<Value, Stri
     if ids.is_empty() || ids.len() > 60 {
         return Err("Invalid list".into());
     }
-    let valid = |id: &String| id.len() == 11 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    let valid = |id: &String| {
+        id.len() == 11
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
     if !ids.iter().all(valid) {
         return Err("Invalid video".into());
     }
-    run(&app, &AI_CHECK.replace("__IDS__", &serde_json::to_string(&ids).unwrap())).await
+    run(
+        &app,
+        &AI_CHECK.replace("__IDS__", &serde_json::to_string(&ids).unwrap()),
+    )
+    .await
 }
 
 /// New videos and live streams from the signed-in account's subscriptions, a page at a time:

@@ -18,6 +18,8 @@ export interface ShortsCtx {
   settings(): Settings;
   /** Open a Short in StreamHub's normal player. */
   openInPlayer(id: string, title: string): void;
+  /** Hide a channel everywhere in YouTube. */
+  hideChannel(id: string, name: string): void;
 }
 
 interface Stream {
@@ -25,6 +27,7 @@ interface Stream {
   url: string;
   title: string;
   channel: string;
+  channelId?: string | null;
 }
 
 /** A Short's video element, loading or loaded. */
@@ -90,6 +93,7 @@ const root = h(
     h("button", { class: "shorts-btn", title: "Next Short (↓)", onclick: () => void go(1) }, "▼"),
     muteBtn,
     h("button", { class: "shorts-btn", title: "Copy the link", onclick: () => share() }, "⤴"),
+    h("button", { class: "shorts-btn", title: "Hide this channel (its Shorts and videos stop showing)", onclick: () => hideChannel() }, "⊘"),
     h(
       "button",
       {
@@ -166,6 +170,32 @@ function toggleMute() {
   const v = active();
   if (v) v.muted = muted;
   updateMute();
+}
+
+function hideChannel() {
+  const s = list[index];
+  const info = s?.info;
+  if (!s || !ctx) return;
+  if (!info?.channel) {
+    toast("Wait a moment: the channel isn't known yet");
+    return;
+  }
+  // hidden by id when known, else by name (Settings → YouTube lists it to undo)
+  ctx.hideChannel(info.channelId || `name:${info.channel}`, info.channel);
+  toast(`${info.channel} hidden`);
+  // take that channel's Shorts out (the ones whose channel is known) and move on
+  for (const other of [...list]) {
+    if (other !== s && other.info && other.info.channel === info.channel) {
+      list.splice(list.indexOf(other), 1);
+      release(other);
+    }
+  }
+  const at = list.indexOf(s);
+  list.splice(at, 1);
+  release(s);
+  index = Math.min(at, Math.max(0, list.length - 1));
+  shown = null;
+  void show();
 }
 
 function share() {
@@ -333,7 +363,7 @@ async function show() {
   }
   if (shown !== s || !media) return;
   // a hidden channel or a word you've hidden (known once the Short's details are in): skip it
-  if (s.info && !ytfilter.quick([{ id: s.id, title: s.info.title, channel: s.info.channel }]).length) {
+  if (s.info && !ytfilter.quick([{ id: s.id, title: s.info.title, channel: s.info.channel, channelId: s.info.channelId ?? null }]).length) {
     const at = list.indexOf(s);
     if (at >= 0) list.splice(at, 1);
     release(s);

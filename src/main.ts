@@ -682,6 +682,11 @@ ytfilter.setUp(() => state.settings);
 
 const shortsCtx: shorts.ShortsCtx = {
   settings: () => state.settings,
+  hideChannel: (id, name) => {
+    if (!state.settings.ytHiddenChannels.some((c) => c.id === id)) {
+      updateSettings({ ytHiddenChannels: [...state.settings.ytHiddenChannels, { id, name }] });
+    }
+  },
   openInPlayer: (id, title) =>
     watchYoutube({ id, title, channel: "", channelId: null, live: false, duration: "", published: "", views: "", avatar: null }),
 };

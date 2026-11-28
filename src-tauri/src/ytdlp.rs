@@ -134,6 +134,8 @@ pub struct YoutubeStream {
     pub url: String,
     pub title: String,
     pub channel: String,
+    /// The channel's id (UC…), when yt-dlp has it.
+    pub channel_id: Option<String>,
     pub live: bool,
     pub duration: Option<f64>,
     pub qualities: Vec<crate::fastplay::Quality>,
@@ -238,6 +240,7 @@ pub async fn yt_stream(
             .or_else(|| info["uploader"].as_str())
             .unwrap_or_default()
             .to_string(),
+        channel_id: info["channel_id"].as_str().map(str::to_string),
         live: info["is_live"].as_bool().unwrap_or(false),
         duration: info["duration"].as_f64(),
         qualities,

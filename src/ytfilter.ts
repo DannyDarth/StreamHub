@@ -63,7 +63,11 @@ export function quick<T extends Filterable & { channel?: string }>(videos: T[], 
   return videos.filter((v) => {
     if (channels) {
       if (v.channelId && hiddenIds.has(v.channelId)) return false;
-      if (!v.channelId && v.channel && hiddenNames.has(v.channel.toLowerCase())) return false;
+      // a channel hidden from Shorts before its id was known is hidden by name
+      if (v.channel && hiddenNames.has(v.channel.toLowerCase())) {
+        const byName = s.ytHiddenChannels.some((c) => c.id.startsWith("name:") && c.name.toLowerCase() === v.channel!.toLowerCase());
+        if (byName || !v.channelId) return false;
+      }
     }
     const title = (v.title ?? "").toLowerCase();
     return !ws.some((w) => title.includes(w));
