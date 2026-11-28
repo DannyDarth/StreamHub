@@ -562,6 +562,46 @@ fn fetcher_navigation(app: &AppHandle, url: &tauri::Url) -> bool {
     url.scheme() == "https" && url.host_str() == Some("www.youtube.com")
 }
 
+/// Your YouTube sign-in (the hidden YouTube page's cookies) as a cookies file for yt-dlp, for when
+/// YouTube asks it to prove it isn't a bot. None when you aren't signed in. The caller deletes it.
+pub async fn cookies_file(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let window = ensure_window(app).ok()?;
+    let url: tauri::Url = "https://www.youtube.com/".parse().ok()?;
+    let cookies = window.cookies_for_url(url).ok()?;
+    if !cookies.iter().any(|c| c.name().ends_with("SAPISID")) {
+        return None;
+    }
+    let expires = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() + 3600)
+        .unwrap_or(0);
+    let mut text = String::from("# Netscape HTTP Cookie File\n");
+    for c in &cookies {
+        let domain = c.domain().unwrap_or(".youtube.com");
+        let domain = if domain.starts_with('.') {
+            domain.to_string()
+        } else {
+            format!(".{domain}")
+        };
+        text.push_str(&format!(
+            "{domain}\tTRUE\t{}\t{}\t{expires}\t{}\t{}\n",
+            c.path().unwrap_or("/"),
+            if c.secure().unwrap_or(false) {
+                "TRUE"
+            } else {
+                "FALSE"
+            },
+            c.name(),
+            c.value()
+        ));
+    }
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("streamhub-yt-{}-{n}.txt", std::process::id()));
+    std::fs::write(&path, text).ok()?;
+    Some(path)
+}
+
 fn ensure_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     if let Some(window) = app.get_webview_window(FETCHER) {
         return Ok(window);

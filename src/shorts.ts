@@ -52,7 +52,7 @@ interface Short {
 
 const MUTED_KEY = "streamhub.shorts.muted";
 /** How many Shorts after the one showing are loaded ahead (and how many before are kept). */
-const AHEAD = 4;
+const AHEAD = 2;
 const BEHIND = 1;
 
 let ctx: ShortsCtx | null = null;
@@ -488,7 +488,7 @@ export function warmUp(context: ShortsCtx): void {
   ctx = context;
   if (started || loadingMore || feedError) return;
   void loadMore().then(() => {
-    for (const s of list.slice(0, 2)) void prepare(s).catch(() => {});
+    for (const s of list.slice(0, 1)) void prepare(s).catch(() => {});
   });
 }
 

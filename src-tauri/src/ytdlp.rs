@@ -217,6 +217,42 @@ pub fn choose(info: &Value) -> Option<(&'static str, String)> {
         .map(|u| ("file", u.to_string()))
 }
 
+fn is_bot_check(stderr: &[u8]) -> bool {
+    let err = String::from_utf8_lossy(stderr);
+    err.contains("not a bot") || err.contains("Sign in to confirm")
+}
+
+/// Run yt-dlp for a video's details (with a cookies file: your YouTube sign-in).
+async fn run_ytdlp(
+    exe: std::path::PathBuf,
+    url: String,
+    cookies: Option<std::path::PathBuf>,
+) -> Result<std::process::Output, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut command = Command::new(exe);
+        command.args([
+            "-J",
+            "--no-warnings",
+            "--no-playlist",
+            "--extractor-args",
+            "youtube:player_client=default,web_safari",
+        ]);
+        if let Some(cookies) = &cookies {
+            command.arg("--cookies").arg(cookies);
+        }
+        command.arg(&url).stdin(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        command.output()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("Couldn't run yt-dlp: {e}"))
+}
+
 /// Find a YouTube video's stream with yt-dlp.
 #[tauri::command]
 pub async fn yt_stream(
@@ -229,28 +265,16 @@ pub async fn yt_stream(
     }
     let exe = ensure(&app).await?;
     let url = format!("https://www.youtube.com/watch?v={id}");
-    let output = tauri::async_runtime::spawn_blocking(move || {
-        let mut command = Command::new(exe);
-        command
-            .args([
-                "-J",
-                "--no-warnings",
-                "--no-playlist",
-                "--extractor-args",
-                "youtube:player_client=default,web_safari",
-                &url,
-            ])
-            .stdin(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let mut output = run_ytdlp(exe.clone(), url.clone(), None).await?;
+    // YouTube's "Sign in to confirm you're not a bot" (it asks after a lot of lookups): try again
+    // with your YouTube sign-in, the way yt-dlp says to, when you're signed in
+    if !output.status.success() && is_bot_check(&output.stderr) {
+        if let Some(cookies) = crate::youtube::cookies_file(&app).await {
+            let retry = run_ytdlp(exe, url, Some(cookies.clone())).await;
+            let _ = std::fs::remove_file(&cookies);
+            output = retry?;
         }
-        command.output()
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| format!("Couldn't run yt-dlp: {e}"))?;
+    }
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
@@ -259,6 +283,9 @@ pub async fn yt_stream(
             .rev()
             .find(|l| l.contains("ERROR"))
             .unwrap_or("yt-dlp couldn't play this video");
+        if is_bot_check(&output.stderr) {
+            return Err("YouTube is asking StreamHub to prove it isn't a bot (too many videos looked up in a short time). Sign in to YouTube in Settings → YouTube, or wait a while and try again.".into());
+        }
         return Err(line.trim_start_matches("ERROR:").trim().to_string());
     }
     let info: Value = serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
