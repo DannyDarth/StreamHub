@@ -36,6 +36,11 @@ fn show_main(app: &AppHandle) {
 
 pub fn run() {
     tauri::Builder::default()
+        // first: a second StreamHub stops here and the one already running comes forward (from
+        // the tray too)
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app);
+        }))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         // the in-app player's playlists and video come through StreamHub (see fastplay.rs)
