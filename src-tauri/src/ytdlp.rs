@@ -217,6 +217,13 @@ pub fn choose(info: &Value) -> Option<(&'static str, String)> {
         .map(|u| ("file", u.to_string()))
 }
 
+fn quick_has_stream(stdout: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(stdout)
+        .ok()
+        .and_then(|info| choose(&info))
+        .is_some()
+}
+
 fn is_bot_check(stderr: &[u8]) -> bool {
     let err = String::from_utf8_lossy(stderr);
     err.contains("not a bot") || err.contains("Sign in to confirm")
@@ -227,6 +234,7 @@ async fn run_ytdlp(
     exe: std::path::PathBuf,
     url: String,
     cookies: Option<std::path::PathBuf>,
+    fast: bool,
 ) -> Result<std::process::Output, String> {
     // at most two lookups at a time: many at once is what gets YouTube's bot check
     static LOOKUPS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
@@ -243,6 +251,8 @@ async fn run_ytdlp(
                 .args(["-f", "b/bv*+ba/all", "--ignore-no-formats-error"])
                 .arg("--cookies")
                 .arg(cookies);
+        } else if fast {
+            command.arg("youtube:player_client=web_safari");
         } else {
             command.arg("youtube:player_client=default,web_safari");
         }
@@ -265,18 +275,33 @@ pub async fn yt_stream(
     app: AppHandle,
     id: String,
     quality: Option<String>,
+    fast: Option<bool>,
 ) -> Result<YoutubeStream, String> {
     if !valid_video_id(&id) {
         return Err("Invalid video".into());
     }
     let exe = ensure(&app).await?;
     let url = format!("https://www.youtube.com/watch?v={id}");
-    let mut output = run_ytdlp(exe.clone(), url.clone(), None).await?;
+    // Shorts: only web_safari, the client that gives the HLS stream (about half the requests);
+    // the full set if that doesn't give one
+    let mut output = if fast == Some(true) {
+        let quick = run_ytdlp(exe.clone(), url.clone(), None, true).await?;
+        // (a bot check goes straight to the signed-in retry below)
+        if (quick.status.success() && quick_has_stream(&quick.stdout))
+            || is_bot_check(&quick.stderr)
+        {
+            quick
+        } else {
+            run_ytdlp(exe.clone(), url.clone(), None, false).await?
+        }
+    } else {
+        run_ytdlp(exe.clone(), url.clone(), None, false).await?
+    };
     // YouTube's "Sign in to confirm you're not a bot" (it asks after a lot of lookups): try again
     // with your YouTube sign-in, the way yt-dlp says to, when you're signed in
     if !output.status.success() && is_bot_check(&output.stderr) {
         if let Some(cookies) = crate::youtube::cookies_file(&app).await {
-            let retry = run_ytdlp(exe, url, Some(cookies.clone())).await;
+            let retry = run_ytdlp(exe, url, Some(cookies.clone()), false).await;
             let _ = std::fs::remove_file(&cookies);
             output = retry?;
         }

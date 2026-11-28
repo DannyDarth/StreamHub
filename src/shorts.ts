@@ -52,7 +52,7 @@ interface Short {
 
 const MUTED_KEY = "streamhub.shorts.muted";
 /** How many Shorts after the one showing are loaded ahead (and how many before are kept). */
-const AHEAD = 1;
+const AHEAD = 3;
 const BEHIND = 1;
 
 let ctx: ShortsCtx | null = null;
@@ -286,7 +286,7 @@ function loadMore(): Promise<void> {
 
 // Common words, to tell English text from other languages written in the same letters.
 const ENGLISH = new Set(
-  "the a an and or but is are was were be been to of in on at for with this that these those it its you your i my me we our they their he she his her what how why when who not no yes do does did can will just so if all get got have has had from by about out up like one new day time love when here there more most best video watch wait vs how top first make made try trying funny cute food cat dog life world people man woman girl boy guy kids baby game car house never ever every only really now today still after before over why perfect satisfying amazing insane crazy part challenge prank fail win epic real good bad big little old back look see know think want need go going come take give say said don didn isn won t s m ll ve re skills shorts tutorial tips hack hacks recipe home work school family friend friends mom dad wife husband would could should than then them him us".split(" "),
+  "the a an and or but is are was were be been to of in on at for with this that these those it its you your i my me we our they their he she his her what how why when who not no yes do does did can will just so if all get got have has had from by about out up like one new day time love when here there more most best video watch wait vs how top first make made try trying funny cute food cat dog life world people man woman girl boy guy kids baby game car house never ever every only really now today still after before over why perfect satisfying amazing insane crazy part challenge prank fail win epic real good bad big little old back look see know think want need go going come take give say said don didn isn won t s m ll ve re skills shorts tutorial tips hack hacks recipe home work school family friend friends mom dad wife husband would could should than then them him us viral funny fyp foryou trending edit edits meme memes comedy music song dance gaming gameplay cats dogs animals pets cute moments best clip clips movie movies anime football soccer basketball nba nfl sports cooking asmr art diy fitness gym motivation fashion beauty makeup travel nature science tech news reaction reacts story storytime ai shorts short youtube".split(" "),
 );
 const FOREIGN = new Set(
   "el la los las un una unos y o pero es son fue ser de del en con por para que qué como cómo cuando muy más mi tu su sus nuestro lo le se no sí ya hay este esta eso aquí pra não é você eu meu minha uma com por isso essa esse mais muito também le les des du et est sont avec pour dans sur pas je tu il elle nous vous ce cette qui quoi der die das und ist sind mit für nicht ich du ein eine auf zu im den dem il lo gli e è sono di da per che non io tu ma nel della degli del ve bir bu ne ile için çok ben sen ya da ang ng mga sa na at ay ko mo siya hindi ako ikaw yang dan di ini itu tidak saya kamu apa ada untuk dengan".split(" "),
@@ -313,7 +313,7 @@ function notEnglish(r: {
   // the language set on the video is often just the channel's default: trust it only when it
   // isn't English, and check the words too (YouTube may give an English translation of the title)
   if (r.language && !en(r.language)) return true;
-  const text = `${r.title} ${r.description ?? ""}`.replace(/https?:\/\/\S+/g, " ").replace(/[#@]\S+/g, " ");
+  const text = `${r.title} ${r.description ?? ""}`.replace(/https?:\/\/\S+/g, " ").replace(/@\S+/g, " ").replace(/#/g, " ");
   const letters = text.match(/\p{L}/gu) ?? [];
   if (letters.length >= 4) {
     const latin = letters.filter((c) => /\p{Script=Latin}/u.test(c)).length;
@@ -326,8 +326,11 @@ function notEnglish(r: {
   const english = words.filter((w) => ENGLISH.has(w)).length;
   const foreign = words.filter((w) => FOREIGN.has(w) && !ENGLISH.has(w)).length;
   if (foreign > english) return true;
-  // a few words and not one of them English: not English
-  return words.length >= 4 && english === 0;
+  // words that aren't common English (names, other languages' words): mostly those is not English
+  const other = words.filter((w) => !ENGLISH.has(w) && !/^\d+$/.test(w)).length;
+  if (other >= 3 && other > english * 2) return true;
+  // three or more words (hashtags count) and not one of them English: not English
+  return words.length >= 3 && english === 0;
 }
 
 /** The language StreamHub went by, shown under the channel (so a wrong one can be reported). */
@@ -349,7 +352,7 @@ function stream(s: Short): Promise<Stream> {
       .catch(() => {});
   }
   if (s.stream) return s.stream;
-  const p = invoke<Stream>("yt_stream", { id: s.id, quality: ctx?.settings().quality ?? "best" }).then((r) => {
+  const p = invoke<Stream>("yt_stream", { id: s.id, quality: ctx?.settings().quality ?? "best", fast: true }).then((r) => {
     s.info = r;
     return r;
   });
