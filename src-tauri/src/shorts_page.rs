@@ -12,6 +12,9 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl};
 use tauri_plugin_opener::OpenerExt;
 
 const LABEL: &str = "yt-shorts";
+
+/// Being made: a second call meanwhile only moves it (two pages would play over each other).
+static CREATING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const HOME: &str = "https://www.youtube.com/shorts";
 
 /// Runs in the Shorts page before YouTube's own scripts.
@@ -193,6 +196,20 @@ const SCRIPT: &str = r##"
   const addButton = () => document.body && !hideButton.isConnected && document.body.appendChild(hideButton);
   setInterval(addButton, 1000);
 
+  // ---- one Short's sound at a time: when a video starts, every other one stops ----
+  document.addEventListener("play", (e) => {
+    const playing = e.target;
+    if (!(playing instanceof HTMLVideoElement)) return;
+    for (const v of document.querySelectorAll("video")) if (v !== playing && !v.paused) v.pause();
+  }, true);
+  setInterval(() => {
+    const playing = [...document.querySelectorAll("video")].filter((v) => !v.paused);
+    if (playing.length < 2) return;
+    // keep the one on screen
+    const onScreen = playing.find((v) => { const r = v.getBoundingClientRect(); return r.width > 0 && r.top < innerHeight / 2 && r.bottom > innerHeight / 2; }) || playing[0];
+    for (const v of playing) if (v !== onScreen) v.pause();
+  }, 500);
+
   // ---- an ad that shows anyway, or a Short that was filtered: muted and skipped ----
   const next = () => {
     const button = document.querySelector("#navigation-button-down button, #navigation-button-down ytd-button-renderer button");
@@ -259,6 +276,15 @@ pub async fn ys_show(
         let _ = page.eval(&set);
         return Ok(());
     }
+    if CREATING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Err("busy".into());
+    }
+    let made = make(&app, x, y, width, height, &set);
+    CREATING.store(false, std::sync::atomic::Ordering::SeqCst);
+    made
+}
+
+fn make(app: &AppHandle, x: f64, y: f64, width: f64, height: f64, set: &str) -> Result<(), String> {
     let window = app
         .get_window("main")
         .ok_or("StreamHub's window is missing")?;

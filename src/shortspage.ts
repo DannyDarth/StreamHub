@@ -56,7 +56,10 @@ function sync() {
   if (key === last && f === lastFilters) return;
   last = key;
   lastFilters = f;
-  void invoke("ys_show", { x: r.left, y: r.top, width: r.width, height: r.height, filters: f }).catch(() => {});
+  void invoke("ys_show", { x: r.left, y: r.top, width: r.width, height: r.height, filters: f }).catch(() => {
+    // still being made: try again
+    last = "";
+  });
 }
 
 export function setUp(settings: () => Settings, hide: (id: string, name: string) => void): void {
