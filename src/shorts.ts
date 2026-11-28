@@ -52,7 +52,7 @@ interface Short {
 
 const MUTED_KEY = "streamhub.shorts.muted";
 /** How many Shorts after the one showing are loaded ahead (and how many before are kept). */
-const AHEAD = 2;
+const AHEAD = 1;
 const BEHIND = 1;
 
 let ctx: ShortsCtx | null = null;
@@ -221,9 +221,27 @@ function loadMore(): Promise<void> {
       next = r.next;
       feedError = "";
       const have = new Set(list.map((s) => s.id));
+      const fresh = r.shorts.filter((s) => !have.has(s.id));
       // Shorts YouTube labels as made with AI are left out (Settings → YouTube)
-      const ai = await ytfilter.aiLabelled(r.shorts.map((s) => s.id));
-      for (const s of r.shorts) if (!have.has(s.id) && !ai.has(s.id)) list.push({ id: s.id, thumb: s.thumb });
+      const ai = await ytfilter.aiLabelled(fresh.map((s) => s.id));
+      // and Shorts not in English, from hidden channels or with hidden words: told from YouTube's
+      // own player data, so they're never looked up with yt-dlp (many lookups bring YouTube's bot
+      // check)
+      let info: Record<string, { title: string; channel: string; channelId: string | null; spoken: string | null; description: string }> = {};
+      try {
+        if (fresh.length) info = await invoke("yt_short_info", { ids: fresh.map((s) => s.id) });
+      } catch {
+        // couldn't tell: they're checked when they're looked up
+      }
+      for (const s of fresh) {
+        if (ai.has(s.id)) continue;
+        const i = info[s.id];
+        if (i) {
+          if (notEnglish({ title: i.title, description: i.description, spokenLanguage: i.spoken })) continue;
+          if (!ytfilter.quick([{ id: s.id, title: i.title, channel: i.channel, channelId: i.channelId }]).length) continue;
+        }
+        list.push({ id: s.id, thumb: s.thumb });
+      }
     } catch (e) {
       feedError = String(e) === "not-signed-in" ? "YouTube didn't give any Shorts." : `Couldn't load Shorts: ${String(e)}`;
     } finally {
@@ -247,7 +265,13 @@ const FOREIGN = new Set(
  * otherwise its title and description must have English words and not mostly another language's
  * words, letters or alphabet.
  */
-function notEnglish(r: Stream): boolean {
+function notEnglish(r: {
+  title: string;
+  description?: string;
+  spokenLanguage?: string | null;
+  audioLanguage?: string | null;
+  language?: string | null;
+}): boolean {
   if (!ctx?.settings().ytShortsEnglish) return false;
   const en = (l: string) => l.toLowerCase().startsWith("en");
   // what was actually said decides; then the original audio's language
@@ -456,7 +480,8 @@ async function go(step: number) {
   if (target >= list.length) {
     if (!next && started) return;
     setNotice("Loading more Shorts…");
-    await loadMore();
+    // a whole batch can be filtered out: try a few more
+    for (let tries = 0; tries < 5 && target >= list.length && (next || !started); tries++) await loadMore();
     if (target >= list.length) {
       setNotice(feedError || "No more Shorts right now.");
       return;

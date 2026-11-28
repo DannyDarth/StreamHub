@@ -228,6 +228,9 @@ async fn run_ytdlp(
     url: String,
     cookies: Option<std::path::PathBuf>,
 ) -> Result<std::process::Output, String> {
+    // at most two lookups at a time: many at once is what gets YouTube's bot check
+    static LOOKUPS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let _turn = LOOKUPS.acquire().await.map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         let mut command = Command::new(exe);
         command.args(["-J", "--no-warnings", "--no-playlist", "--extractor-args"]);

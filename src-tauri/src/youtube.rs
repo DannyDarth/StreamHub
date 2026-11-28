@@ -511,6 +511,36 @@ const AI_CHECK: &str = r#"
   return { status: 200, items: out };
 "#;
 
+/// Shorts' details without yt-dlp (YouTube's own player data, a light request):
+/// `{ <id>: { title, channel, channelId, spoken } }`; `spoken` is the language YouTube's automatic
+/// captions heard. Lets the Shorts tab skip Shorts before they're ever looked up with yt-dlp.
+const SHORT_INFO: &str = r#"
+  const ids = __IDS__;
+  const out = {};
+  let i = 0;
+  const worker = async () => {
+    while (i < ids.length) {
+      const id = ids[i++];
+      try {
+        const r = await api("player", { videoId: id, contentCheckOk: true, racyCheckOk: true }, false);
+        if (r.status !== 200) continue;
+        const d = r.data.videoDetails || {};
+        const tracks = (((r.data.captions || {}).playerCaptionsTracklistRenderer || {}).captionTracks) || [];
+        const asr = tracks.find((t) => t.kind === "asr");
+        out[id] = {
+          title: d.title || "",
+          channel: d.author || "",
+          channelId: d.channelId || null,
+          spoken: asr ? asr.languageCode : null,
+          description: (d.shortDescription || "").slice(0, 400),
+        };
+      } catch (e) {}
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  return { status: 200, items: out };
+"#;
+
 const SEARCH: &str = r#"
   const r = await api("search", { query: __QUERY__ }, false);
   if (r.status !== 200) return { status: r.status };
@@ -694,6 +724,28 @@ fn with_token(script: &str, token: Option<String>) -> Result<String, String> {
         t => t,
     };
     Ok(script.replace("__TOKEN__", &serde_json::to_string(&token).unwrap()))
+}
+
+/// Shorts' title, channel and spoken language, without yt-dlp: `{ <id>: {…} }`.
+#[tauri::command]
+pub async fn yt_short_info(app: AppHandle, ids: Vec<String>) -> Result<Value, String> {
+    if ids.is_empty() || ids.len() > 60 {
+        return Err("Invalid list".into());
+    }
+    let valid = |id: &String| {
+        id.len() == 11
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    if !ids.iter().all(valid) {
+        return Err("Invalid video".into());
+    }
+    run(
+        &app,
+        &SHORT_INFO.replace("__IDS__", &serde_json::to_string(&ids).unwrap()),
+    )
+    .await
 }
 
 /// Which of these videos YouTube labels as made with AI: `{ <id>: bool }` (missing: couldn't tell).
