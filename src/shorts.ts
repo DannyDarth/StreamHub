@@ -28,6 +28,8 @@ interface Stream {
   title: string;
   channel: string;
   channelId?: string | null;
+  spokenLanguage?: string | null;
+  audioLanguage?: string | null;
   language?: string | null;
   description?: string;
 }
@@ -247,7 +249,13 @@ const FOREIGN = new Set(
  */
 function notEnglish(r: Stream): boolean {
   if (!ctx?.settings().ytShortsEnglish) return false;
-  if (r.language) return !r.language.toLowerCase().startsWith("en");
+  const en = (l: string) => l.toLowerCase().startsWith("en");
+  // what was actually said decides; then the original audio's language
+  if (r.spokenLanguage) return !en(r.spokenLanguage);
+  if (r.audioLanguage) return !en(r.audioLanguage);
+  // the language set on the video is often just the channel's default: trust it only when it
+  // isn't English, and check the words too (YouTube may give an English translation of the title)
+  if (r.language && !en(r.language)) return true;
   const text = `${r.title} ${r.description ?? ""}`.replace(/https?:\/\/\S+/g, " ").replace(/[#@]\S+/g, " ");
   const letters = text.match(/\p{L}/gu) ?? [];
   if (letters.length >= 4) {
@@ -263,6 +271,15 @@ function notEnglish(r: Stream): boolean {
   if (foreign > english) return true;
   // a few words and not one of them English: not English
   return words.length >= 4 && english === 0;
+}
+
+/** The language StreamHub went by, shown under the channel (so a wrong one can be reported). */
+function languageLabel(r?: Stream): string {
+  if (!r) return "";
+  if (r.spokenLanguage) return `${r.spokenLanguage.toUpperCase()} (speech)`;
+  if (r.audioLanguage) return `${r.audioLanguage.toUpperCase()} (audio)`;
+  if (r.language) return `${r.language.toUpperCase()} (set by channel)`;
+  return "language not given";
 }
 
 /** Find the Short's stream (yt-dlp) once, and its SponsorBlock segments. */
@@ -414,7 +431,7 @@ async function show() {
   }
   if (!media) return;
   title.textContent = s.info?.title ?? "";
-  channel.textContent = s.info?.channel ?? "";
+  channel.textContent = [s.info?.channel, languageLabel(s.info)].filter(Boolean).join(" · ");
   slot.replaceChildren(media.video);
   media.video.currentTime = 0;
   media.video.muted = muted;

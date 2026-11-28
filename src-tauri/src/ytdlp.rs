@@ -136,8 +136,11 @@ pub struct YoutubeStream {
     pub channel: String,
     /// The channel's id (UC…), when yt-dlp has it.
     pub channel_id: Option<String>,
-    /// The video's language (en, es…), when YouTube says: the video's own, the one its automatic
-    /// captions heard, or its original audio's.
+    /// The language its automatic captions heard (en, es…), when it has them.
+    pub spoken_language: Option<String>,
+    /// Its original audio track's language, when YouTube says.
+    pub audio_language: Option<String>,
+    /// The language set on the video (often the channel's default).
     pub language: Option<String>,
     /// The start of the description (Shorts: to tell its language when YouTube doesn't say).
     pub description: String,
@@ -146,27 +149,32 @@ pub struct YoutubeStream {
     pub qualities: Vec<crate::fastplay::Quality>,
 }
 
-/// The video's language: yt-dlp's `language`, else the language YouTube's automatic captions heard
-/// (the "<lang>-orig" track), else the language of its original audio track.
-fn language(info: &Value) -> Option<String> {
-    if let Some(l) = info["language"].as_str().filter(|l| !l.is_empty()) {
-        return Some(l.to_string());
-    }
-    if let Some(captions) = info["automatic_captions"].as_object() {
-        if let Some(key) = captions.keys().find(|k| k.ends_with("-orig")) {
-            return Some(key.trim_end_matches("-orig").to_string());
-        }
-    }
-    let formats = info["formats"].as_array()?;
-    formats.iter().find_map(|f| {
-        let original = f["format_note"]
-            .as_str()
-            .is_some_and(|n| n.contains("original"));
-        f["language"]
-            .as_str()
-            .filter(|l| original && !l.is_empty())
-            .map(str::to_string)
-    })
+/// The video's language as YouTube has it: (what its automatic captions heard (the "<lang>-orig"
+/// track), its original audio track's language, the language set on the video). Each can be
+/// missing; the one set on the video is often just the channel's default.
+fn languages(info: &Value) -> (Option<String>, Option<String>, Option<String>) {
+    let spoken = info["automatic_captions"].as_object().and_then(|captions| {
+        captions
+            .keys()
+            .find(|k| k.ends_with("-orig"))
+            .map(|k| k.trim_end_matches("-orig").to_string())
+    });
+    let audio = info["formats"].as_array().and_then(|formats| {
+        formats.iter().find_map(|f| {
+            let original = f["format_note"]
+                .as_str()
+                .is_some_and(|n| n.contains("original"));
+            f["language"]
+                .as_str()
+                .filter(|l| original && !l.is_empty())
+                .map(str::to_string)
+        })
+    });
+    let set = info["language"]
+        .as_str()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string);
+    (spoken, audio, set)
 }
 
 /// Pick what to play from yt-dlp's JSON: an HLS playlist (YouTube offers one to some clients, with
@@ -269,7 +277,9 @@ pub async fn yt_stream(
             .unwrap_or_default()
             .to_string(),
         channel_id: info["channel_id"].as_str().map(str::to_string),
-        language: language(&info),
+        spoken_language: languages(&info).0,
+        audio_language: languages(&info).1,
+        language: languages(&info).2,
         description: info["description"]
             .as_str()
             .unwrap_or_default()
