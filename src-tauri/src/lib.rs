@@ -1,4 +1,5 @@
 mod adblock;
+mod adblocker;
 mod auth;
 mod badge;
 mod chat;
@@ -146,6 +147,12 @@ pub fn run() {
                 tokio::time::sleep(std::time::Duration::from_secs(8)).await;
                 let app = preload_app.clone();
                 let _ = preload_app.run_on_main_thread(move || crunchyroll::preload(&app));
+            });
+            // Brave's ad-blocking engine gets its lists ready in the background
+            let adblock_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                let _ = adblocker::youtube_rules(&adblock_app).await;
             });
             // Deno for yt-dlp's YouTube challenges is fetched in the background (first time ~40 MB)
             let deno_app = app.handle().clone();

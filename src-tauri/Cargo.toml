@@ -27,6 +27,8 @@ tokio = { version = "1", features = ["sync", "time", "rt"] }
 reqwest = { version = "0.12", features = ["json"] }
 url = "2"
 sha2 = "0.10"
+# Brave's ad-blocking engine (as in the Brave browser), for StreamHub's YouTube pages
+adblock = "0.13"
 
 [profile.release]
 codegen-units = 1
