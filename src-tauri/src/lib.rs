@@ -9,6 +9,7 @@ mod kick;
 mod shorts_page;
 mod streamlink;
 mod updater;
+mod watch_page;
 mod youtube;
 mod ytdlp;
 
@@ -74,6 +75,9 @@ pub fn run() {
             shorts_page::ys_show,
             shorts_page::ys_hide,
             shorts_page::ys_reload,
+            watch_page::yw_show,
+            watch_page::yw_hide,
+            watch_page::yw_segments,
             crunchyroll::cr_hide,
             crunchyroll::cr_action,
             crunchyroll::cr_new_tab,

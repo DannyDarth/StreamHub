@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { h } from "./ui";
 import * as player from "./player";
+import * as watchPage from "./watchpage";
 import type { Settings } from "./types";
 
 import { ENGLISH_WORDS, FOREIGN_WORDS } from "./lang";
@@ -37,7 +38,7 @@ function filters(): string {
 /** Keep the page over the slot while it's on screen (and StreamHub's player isn't covering it). */
 function sync() {
   if (!getSettings) return;
-  const covered = player.covering();
+  const covered = player.covering() || watchPage.isOpen();
   if (!slot.isConnected || covered) {
     if (last !== "hidden") {
       last = "hidden";

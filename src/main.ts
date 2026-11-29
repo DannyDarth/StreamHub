@@ -20,6 +20,7 @@ import { h } from "./ui";
 import { getVersion } from "@tauri-apps/api/app";
 import * as ytfilter from "./ytfilter";
 import * as shortsPage from "./shortspage";
+import * as watchPage from "./watchpage";
 import { checkForUpdate, type Update } from "./updates";
 import * as browse from "./browse";
 import * as player from "./player";
@@ -668,8 +669,13 @@ async function ytSignOut() {
   render();
 }
 
-function watchYoutube(v: yt.YtVideo) {
+function watchYoutube(v: yt.YtVideo, inPlayer = false) {
   state.error = "";
+  // YouTube's own video page (ads taken out), unless StreamHub's player is chosen
+  if (state.settings.ytPlayOnPage && !inPlayer) {
+    watchPage.open(v.id, v.title || "YouTube");
+    return;
+  }
   for (const [oldId, p] of state.playing) if (p.inApp) state.playing.delete(oldId);
   player.resumeHint(v.id, v.resume ?? 0);
   const id = player.open("youtube", v.id, v.title);
@@ -678,6 +684,11 @@ function watchYoutube(v: yt.YtVideo) {
 }
 
 ytfilter.setUp(() => state.settings);
+watchPage.setUp({
+  settings: () => state.settings,
+  inPlayer: (id, title) =>
+    watchYoutube({ id, title, channel: "", channelId: null, live: false, duration: "", published: "", views: "", avatar: null }, true),
+});
 shortsPage.setUp(
   () => state.settings,
   (id, name) => {
@@ -775,6 +786,11 @@ function ytSettings(): HTMLElement[] {
       "Show comments",
       "A video's comments show beside it (top comments first, loading more as you scroll). Hide comments in the player hides them for now.",
       "ytComments",
+    ),
+    checkbox(
+      "Play videos on YouTube's own page",
+      "Videos open on YouTube's video page inside StreamHub: YouTube's player (every quality, captions, audio languages), its comments and next videos, and it remembers where you left off. Ads are blocked with Brave's engine and uBlock Origin's lists; SponsorBlock still skips. Off: StreamHub's own player (small player, comments panel).",
+      "ytPlayOnPage",
     ),
     h("h3", {}, "Filters"),
     checkbox(

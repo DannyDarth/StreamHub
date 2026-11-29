@@ -1,0 +1,248 @@
+//! YouTube videos on YouTube's own video page inside StreamHub (youtube.com/watch), with the ads
+//! taken out: YouTube's player (every quality, captions, audio languages), signed in, so it also
+//! remembers where you left off, with YouTube's comments and next videos beside it.
+//!
+//! No ads: Brave's ad-blocking engine (adblocker.rs) with uBlock Origin's lists runs first;
+//! StreamHub's own ad removal is a backup (the player's ad placements taken out of YouTube's data),
+//! and an ad that shows anyway is muted, run to its end and skipped. SponsorBlock: the segments
+//! StreamHub looked up for the video are skipped (or shown, as set) on the page.
+
+use tauri::webview::WebviewBuilder;
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl};
+use tauri_plugin_opener::OpenerExt;
+
+const LABEL: &str = "yt-watch";
+
+/// Being made: a second call meanwhile is told to try again (two pages would play over each other).
+static CREATING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Runs in the video page before YouTube's own scripts.
+const SCRIPT: &str = r##"
+(() => {
+  if (window.__streamhubWatch) return;
+  window.__streamhubWatch = true;
+
+  // ---- StreamHub's look: no YouTube header or side menu (StreamHub has its own bar) ----
+  const style = document.createElement("style");
+  style.textContent = `
+    #masthead-container, tp-yt-app-drawer, ytd-mini-guide-renderer, #guide { display: none !important; }
+    ytd-app { --ytd-masthead-height: 0px !important; }
+    ytd-page-manager { margin-top: 0 !important; margin-left: 0 !important; }
+    ytd-watch-flexy[flexy] #primary.ytd-watch-flexy { padding-top: 12px !important; }
+    html, body, ytd-app { background: #0e0e14 !important; }
+    #player-ads, .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer,
+    ytd-companion-slot-renderer, ytd-action-companion-ad-renderer, #masthead-ad, ytd-promoted-sparkles-web-renderer,
+    ytd-player-legacy-desktop-watch-ads-renderer { display: none !important; }
+  `;
+  const addStyle = () => (document.head || document.documentElement).appendChild(style);
+  if (document.documentElement) addStyle(); else document.addEventListener("DOMContentLoaded", addStyle);
+
+  // ---- backup ad removal: ad placements out of YouTube's data ----
+  const AD_KEYS = ["adPlacements", "adSlots", "playerAds", "adBreakHeartbeatParams"];
+  const prune = (data) => {
+    if (!data || typeof data !== "object") return data;
+    for (const k of AD_KEYS) if (k in data) delete data[k];
+    if (data.playerResponse) prune(data.playerResponse);
+    return data;
+  };
+  const parse = JSON.parse;
+  JSON.parse = function (...args) {
+    const value = parse.apply(this, args);
+    try { if (value && typeof value === "object" && AD_KEYS.some((k) => k in value || (value.playerResponse && k in value.playerResponse))) prune(value); } catch (e) {}
+    return value;
+  };
+  const json = Response.prototype.json;
+  Response.prototype.json = async function () {
+    const value = await json.call(this);
+    try { prune(value); } catch (e) {}
+    return value;
+  };
+  const prunePlayer = () => {
+    try { if (window.ytInitialPlayerResponse) prune(window.ytInitialPlayerResponse); } catch (e) {}
+  };
+  document.addEventListener("DOMContentLoaded", prunePlayer);
+
+  // ---- an ad that shows anyway: muted, run to its end, skipped ----
+  let mutedForAd = false;
+  setInterval(() => {
+    const player = document.querySelector("#movie_player");
+    const video = document.querySelector("#movie_player video");
+    if (!player || !video) return;
+    const ad = player.classList.contains("ad-showing") || player.classList.contains("ad-interrupting");
+    if (ad) {
+      if (!video.muted) { video.muted = true; mutedForAd = true; }
+      if (isFinite(video.duration) && video.duration > 0) video.currentTime = Math.max(0, video.duration - 0.1);
+      const skip = document.querySelector(".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern");
+      if (skip) skip.click();
+    } else if (mutedForAd) {
+      mutedForAd = false;
+      video.muted = false;
+    }
+  }, 250);
+
+  // ---- SponsorBlock: StreamHub sends the video's segments (window.__shSegments) ----
+  const videoId = () => new URLSearchParams(location.search).get("v");
+  const toast = document.createElement("div");
+  toast.style.cssText = "position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:2147483647;padding:7px 14px;border-radius:8px;background:rgba(0,0,0,0.8);color:#fff;font:600 13px system-ui,sans-serif;opacity:0;transition:opacity .2s;pointer-events:none";
+  let toastTimer = 0;
+  const say = (text) => {
+    if (!toast.isConnected && document.body) document.body.appendChild(toast);
+    toast.textContent = text;
+    toast.style.opacity = "1";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (toast.style.opacity = "0"), 1800);
+  };
+  setInterval(() => {
+    const s = window.__shSegments;
+    const video = document.querySelector("#movie_player video");
+    const player = document.querySelector("#movie_player");
+    if (!s || !video || !player || s.id !== videoId() || player.classList.contains("ad-showing") || video.seeking) return;
+    for (const seg of s.segments || []) {
+      if (seg.action !== "skip") continue;
+      if (video.currentTime >= seg.start && video.currentTime < seg.end - 0.3) {
+        video.currentTime = seg.end;
+        say(`Skipped ${seg.name.toLowerCase()}`);
+        return;
+      }
+    }
+  }, 300);
+
+  // ---- nothing plays while the page is out of sight (StreamHub's Back, another tab) ----
+  document.addEventListener("play", (e) => {
+    if (window.__shHidden && e.target instanceof HTMLMediaElement) e.target.pause();
+  }, true);
+  setInterval(() => {
+    if (!window.__shHidden) return;
+    for (const v of document.querySelectorAll("video")) if (!v.paused) v.pause();
+  }, 400);
+})();
+"##;
+
+fn allowed(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let under = |domain: &str| host == domain || host.ends_with(&format!(".{domain}"));
+    url.scheme() == "https" && (under("youtube.com") || under("google.com"))
+}
+
+fn watch_url(id: &str) -> Result<Url, String> {
+    if !crate::ytdlp::valid_video_id(id) {
+        return Err("Invalid video".into());
+    }
+    format!("https://www.youtube.com/watch?v={id}")
+        .parse()
+        .map_err(|e| format!("{e}"))
+}
+
+/// Show a video on YouTube's video page at this place in StreamHub's window (the page is made the
+/// first time, and goes to the video when it's another one).
+#[tauri::command]
+pub async fn yw_show(
+    app: AppHandle,
+    id: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let url = watch_url(&id)?;
+    let (width, height) = (width.max(1.0), height.max(1.0));
+    if let Some(page) = app.get_webview(LABEL) {
+        let _ = page.set_position(LogicalPosition::new(x, y));
+        let _ = page.set_size(LogicalSize::new(width, height));
+        let same = page
+            .url()
+            .ok()
+            .and_then(|u| {
+                u.query_pairs()
+                    .find(|(k, _)| k == "v")
+                    .map(|(_, v)| v.into_owned())
+            })
+            .is_some_and(|v| v == id);
+        if same {
+            let _ = page.eval(
+                "if (window.__shHidden) { window.__shHidden = false; const v = document.querySelector('#movie_player video'); if (v) v.play().catch(() => {}); }",
+            );
+        } else {
+            let _ = page.eval("window.__shHidden = false;");
+            let _ = page.navigate(url);
+        }
+        return Ok(());
+    }
+    if CREATING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Err("busy".into());
+    }
+    let brave = crate::adblocker::youtube_rules(&app).await.to_js();
+    let made = make(&app, url, x, y, width, height, &brave);
+    CREATING.store(false, std::sync::atomic::Ordering::SeqCst);
+    made
+}
+
+fn make(
+    app: &AppHandle,
+    url: Url,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    brave: &str,
+) -> Result<(), String> {
+    let window = app
+        .get_window("main")
+        .ok_or("StreamHub's window is missing")?;
+    let nav_app = app.clone();
+    let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(url))
+        .initialization_script(&format!("{brave}\n{SCRIPT}"))
+        .background_color(tauri::window::Color(14, 14, 20, 255))
+        .on_navigation(move |url| {
+            if allowed(url) {
+                return true;
+            }
+            if url.scheme() == "https" || url.scheme() == "http" {
+                let _ = nav_app.opener().open_url(url.as_str(), None::<&str>);
+            }
+            false
+        });
+    window
+        .add_child(
+            builder,
+            LogicalPosition::new(x, y),
+            LogicalSize::new(width, height),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Hide the video page (Back, or another tab): out of sight and paused.
+#[tauri::command]
+pub async fn yw_hide(app: AppHandle) -> Result<(), String> {
+    if let Some(page) = app.get_webview(LABEL) {
+        let _ = page.eval(
+            "window.__shHidden = true; for (const v of document.querySelectorAll('video')) v.pause();",
+        );
+        let _ = page.set_position(LogicalPosition::new(-20_000.0, 0.0));
+    }
+    Ok(())
+}
+
+/// The SponsorBlock segments for a video (`{ id, segments: [{ start, end, action, name }] }`).
+#[tauri::command]
+pub async fn yw_segments(app: AppHandle, segments: String) -> Result<(), String> {
+    let value: serde_json::Value = serde_json::from_str(&segments).map_err(|e| e.to_string())?;
+    if let Some(page) = app.get_webview(LABEL) {
+        let _ = page.eval(&format!("window.__shSegments = {value};"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_videos() {
+        assert!(watch_url("dQw4w9WgXcQ").is_ok());
+        assert!(watch_url("x'); alert(1); ('").is_err());
+    }
+}

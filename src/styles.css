@@ -665,3 +665,11 @@ body.player-full { overflow: hidden; }
 /* the Shorts tab's place for YouTube's Shorts page (shorts_page.rs puts the page over it) */
 .shorts-page-slot { height: calc(100vh - 175px); min-height: 420px; border-radius: 12px; background: #0e0e14; display: flex; align-items: center; justify-content: center; }
 .shorts-page-loading { color: #8a8aa0; font-size: 14px; }
+
+/* a video on YouTube's own page (watch_page.rs puts the page over .yt-watch-slot) */
+.yt-watch { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; background: #0e0e14; }
+.yt-watch-bar { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+.yt-watch-title { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.yt-watch-back { font-weight: 600; }
+.yt-watch-slot { flex: 1; display: flex; align-items: center; justify-content: center; }
+.yt-watch-loading { color: #8a8aa0; font-size: 14px; }

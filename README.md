@@ -39,6 +39,7 @@ StreamHub 2 keeps its own settings: sign in to Twitch (and Kick) again after upg
 ### YouTube (beta)
 - Sign in on Google's own page (StreamHub never sees your password)
 - **Home**: your recommendations. **Subscriptions**: new videos grouped by day (Today, Yesterday, weekdays…), with live streams on top. Both keep loading as you scroll
+- **Videos on YouTube's own page** (on by default): YouTube's player with every quality, captions and audio languages, its comments and next videos, resume where you left off; ads blocked with Brave's ad-blocking engine (adblock-rust) and uBlock Origin's lists, SponsorBlock still skips. StreamHub's own player is a setting away
 - **Shorts**: YouTube's own Shorts page inside StreamHub (its player, swiping, volume and quality), with the ads taken out and your filters applied
 - **Filters**: hide videos YouTube labels as made with AI, videos with words you choose in the title, and channels you hide (⊘ on a video)
 - Search videos and channels, and channel pages
