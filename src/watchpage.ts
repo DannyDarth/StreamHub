@@ -118,6 +118,8 @@ export function open(id: string, name: string): void {
   current = { id, title: name };
   title.textContent = name;
   if (!overlay.isConnected) document.body.appendChild(overlay);
+  // StreamHub's own page doesn't scroll behind the video (one scroll bar: YouTube's page)
+  document.documentElement.classList.add("yt-watch-open");
   last = "";
   sync();
   void sendSegments(id);
@@ -126,5 +128,6 @@ export function open(id: string, name: string): void {
 export function close(): void {
   current = null;
   overlay.remove();
+  document.documentElement.classList.remove("yt-watch-open");
   sync();
 }

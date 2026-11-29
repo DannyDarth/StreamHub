@@ -30,6 +30,7 @@ const SCRIPT: &str = r##"
     ytd-page-manager { margin-top: 0 !important; margin-left: 0 !important; }
     ytd-watch-flexy[flexy] #primary.ytd-watch-flexy { padding-top: 12px !important; }
     html, body, ytd-app { background: #0e0e14 !important; }
+    html { scrollbar-width: thin; scrollbar-color: #3a3a4a #0e0e14; }
     #player-ads, .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer,
     ytd-companion-slot-renderer, ytd-action-companion-ad-renderer, #masthead-ad, ytd-promoted-sparkles-web-renderer,
     ytd-player-legacy-desktop-watch-ads-renderer { display: none !important; }

@@ -673,3 +673,4 @@ body.player-full { overflow: hidden; }
 .yt-watch-back { font-weight: 600; }
 .yt-watch-slot { flex: 1; display: flex; align-items: center; justify-content: center; }
 .yt-watch-loading { color: #8a8aa0; font-size: 14px; }
+html.yt-watch-open, html.yt-watch-open body { overflow: hidden !important; }
