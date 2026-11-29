@@ -158,7 +158,7 @@ fn build(lists: Vec<String>, resources: Option<String>) -> PageRules {
             permissions: adblock::resources::PermissionMask::from_bits(u8::MAX),
             ..ParseOptions::default()
         };
-        set.add_filters(list.lines(), options);
+        set.add_filter_list(list, options);
     }
     let mut engine = Engine::new_with_filter_set(set);
     if let Some(json) = resources {
