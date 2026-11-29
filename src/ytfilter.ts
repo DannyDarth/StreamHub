@@ -7,6 +7,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { Settings } from "./types";
+import { notEnglish } from "./lang";
 
 export interface Filterable {
   id: string;
@@ -70,7 +71,10 @@ export function quick<T extends Filterable & { channel?: string }>(videos: T[], 
       }
     }
     const title = (v.title ?? "").toLowerCase();
-    return !ws.some((w) => title.includes(w));
+    if (ws.some((w) => title.includes(w))) return false;
+    // English only (Settings → YouTube); not on a channel's own page
+    if (channels && s.ytShortsEnglish && v.title && notEnglish(v.title)) return false;
+    return true;
   });
 }
 

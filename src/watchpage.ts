@@ -1,0 +1,133 @@
+// YouTube videos on YouTube's own video page inside StreamHub (watch_page.rs), ads taken out.
+// StreamHub shows its own bar (Back, the title, StreamHub's player) over the window, and keeps the
+// page in the space under it while a video is open.
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { h } from "./ui";
+import * as sponsorblock from "./sponsorblock";
+import type { Settings } from "./types";
+
+export interface WatchCtx {
+  settings(): Settings;
+  /** Play this video in StreamHub's own player instead. */
+  inPlayer(id: string, title: string): void;
+}
+
+let ctx: WatchCtx;
+let current: { id: string; title: string } | null = null;
+let last = "";
+
+const title = h("div", { class: "yt-watch-title" });
+const slot = h("div", { class: "yt-watch-slot" }, h("div", { class: "yt-watch-loading" }, "Loading the video…"));
+const overlay = h(
+  "div",
+  { class: "yt-watch" },
+  h(
+    "div",
+    { class: "yt-watch-bar" },
+    h("button", { class: "yt-watch-back", title: "Back (Esc)", onclick: () => close() }, "← Back"),
+    title,
+    h(
+      "button",
+      {
+        class: "small",
+        title: "Play this video in StreamHub's own player (small player, resume…)",
+        onclick: () => {
+          const v = current;
+          if (!v) return;
+          close();
+          ctx.inPlayer(v.id, v.title);
+        },
+      },
+      "StreamHub's player",
+    ),
+  ),
+  slot,
+);
+
+function sync() {
+  if (!ctx) return;
+  if (!current || !slot.isConnected) {
+    if (last !== "hidden") {
+      last = "hidden";
+      void invoke("yw_hide").catch(() => {});
+    }
+    return;
+  }
+  const r = slot.getBoundingClientRect();
+  const key = `${current.id}:${ctx.settings().ytBraveAdblock}:${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
+  if (key === last) return;
+  last = key;
+  void invoke("yw_show", { id: current.id, x: r.left, y: r.top, width: r.width, height: r.height, brave: ctx.settings().ytBraveAdblock }).catch(() => {
+    // still being made: try again
+    last = "";
+  });
+}
+
+/** SponsorBlock's segments for the video, sent to the page a few times (it may still be loading). */
+async function sendSegments(id: string) {
+  const actions = ctx.settings().sbActions;
+  let segments: sponsorblock.Segment[] = [];
+  try {
+    segments = await sponsorblock.segments(id, actions);
+  } catch {
+    return;
+  }
+  const payload = JSON.stringify({
+    id,
+    segments: segments.map((s) => ({
+      start: s.start,
+      end: s.end,
+      action: actions[s.category] ?? "off",
+      name: sponsorblock.categoryName(s.category),
+      color: sponsorblock.CATEGORIES.find((c) => c.id === s.category)?.color ?? "#00d400",
+    })),
+  });
+  for (let i = 0; i < 12 && current?.id === id; i++) {
+    void invoke("yw_segments", { segments: payload }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 2500));
+  }
+}
+
+export function setUp(context: WatchCtx): void {
+  ctx = context;
+  window.setInterval(sync, 200);
+  window.addEventListener("resize", sync);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && current) close();
+  });
+  // the page moved to another video (YouTube's next videos): its SponsorBlock segments
+  void listen<string>("yt-watch-video", (e) => {
+    if (!current || e.payload === current.id) return;
+    current = { id: e.payload, title: "YouTube" };
+    // the page shows the new video's title under the player
+    title.textContent = "YouTube";
+    last = `${current.id}:${last.split(":").slice(1).join(":")}`;
+    void sendSegments(e.payload);
+  });
+}
+
+/** Whether a video is open on YouTube's page (the Shorts page stays hidden meanwhile). */
+export function isOpen(): boolean {
+  return current !== null;
+}
+
+/** Open a video on YouTube's page. */
+export function open(id: string, name: string): void {
+  current = { id, title: name };
+  title.textContent = name;
+  if (!overlay.isConnected) document.body.appendChild(overlay);
+  // StreamHub's own page doesn't scroll behind the video (one scroll bar: YouTube's page)
+  document.documentElement.classList.add("yt-watch-open");
+  last = "";
+  sync();
+  void sendSegments(id);
+}
+
+export function close(): void {
+  current = null;
+  overlay.remove();
+  document.documentElement.classList.remove("yt-watch-open");
+  sync();
+}

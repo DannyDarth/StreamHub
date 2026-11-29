@@ -1,9 +1,10 @@
 //! The Shorts tab as YouTube's own Shorts page (youtube.com/shorts) inside StreamHub, with the ads
 //! taken out: YouTube's player, swiping, volume and quality, signed in with your account.
 //!
-//! No ads: before the page sees YouTube's answers, ad data is removed from them (as ad blockers
-//! do: the ad entries in the Shorts list, marked with adClientParams, and the player's ad
-//! placements). If an ad shows anyway, it's muted and skipped at once.
+//! No ads: Brave's ad-blocking engine (adblocker.rs) with uBlock Origin's lists runs first, taking
+//! ads out of YouTube's data and hiding ad boxes; StreamHub's own ad removal is a backup (the ad
+//! entries in the Shorts list, marked with adClientParams, and the player's ad placements). If an
+//! ad shows anyway, it's muted and skipped at once.
 //! Your filters (AI-labelled, hidden channels and words, English only) take Shorts out of the list
 //! the same way, before the page sees it.
 
@@ -308,7 +309,10 @@ pub async fn ys_show(
     if CREATING.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return Err("busy".into());
     }
-    let made = make(&app, x, y, width, height, &set);
+    // Brave's engine's rules for YouTube (uBlock Origin's lists) run first; StreamHub's own ad
+    // removal stays as a backup
+    let brave = crate::adblocker::youtube_rules(&app).await.to_js();
+    let made = make(&app, x, y, width, height, &format!("{set}\n{brave}"));
     CREATING.store(false, std::sync::atomic::Ordering::SeqCst);
     made
 }
