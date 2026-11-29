@@ -15,6 +15,11 @@ const LABEL: &str = "yt-watch";
 
 /// Being made: a second call meanwhile is told to try again (two pages would play over each other).
 static CREATING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The page has finished loading once: until then it stays out of sight (StreamHub's own
+/// "Loading the video…" shows) instead of a blank page.
+static LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Where StreamHub wants the page (x, y, width, height), for when it has loaded.
+static PLACE: std::sync::Mutex<Option<(f64, f64, f64, f64)>> = std::sync::Mutex::new(None);
 
 /// Runs in the video page before YouTube's own scripts.
 const SCRIPT: &str = r##"
@@ -194,9 +199,9 @@ pub async fn yw_show(
 ) -> Result<(), String> {
     let url = watch_url(&id)?;
     let (width, height) = (width.max(1.0), height.max(1.0));
+    *PLACE.lock().unwrap() = Some((x, y, width, height));
     if let Some(page) = app.get_webview(LABEL) {
-        let _ = page.set_position(LogicalPosition::new(x, y));
-        let _ = page.set_size(LogicalSize::new(width, height));
+        place(&page);
         let same = page
             .url()
             .ok()
@@ -220,20 +225,44 @@ pub async fn yw_show(
         return Err("busy".into());
     }
     let brave = crate::adblocker::youtube_rules(&app).await.to_js();
-    let made = make(&app, url, x, y, width, height, &brave);
+    let made = make(&app, url, &brave);
     CREATING.store(false, std::sync::atomic::Ordering::SeqCst);
     made
 }
 
-fn make(
-    app: &AppHandle,
-    url: Url,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-    brave: &str,
-) -> Result<(), String> {
+/// In place when it has loaded and StreamHub wants it shown; out of sight otherwise.
+fn place(page: &tauri::Webview) {
+    let want = *PLACE.lock().unwrap();
+    match want {
+        Some((x, y, w, h)) if LOADED.load(std::sync::atomic::Ordering::SeqCst) => {
+            let _ = page.set_position(LogicalPosition::new(x, y));
+            let _ = page.set_size(LogicalSize::new(w, h));
+        }
+        Some((_, _, w, h)) => {
+            let _ = page.set_position(LogicalPosition::new(-20_000.0, 0.0));
+            let _ = page.set_size(LogicalSize::new(w, h));
+        }
+        None => {
+            let _ = page.set_position(LogicalPosition::new(-20_000.0, 0.0));
+        }
+    }
+}
+
+/// Get YouTube's page ready in the background (a few seconds after StreamHub starts), so the first
+/// video opens without loading all of YouTube first.
+pub async fn preload(app: &AppHandle) {
+    if app.get_webview(LABEL).is_some() || CREATING.swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        return;
+    }
+    let brave = crate::adblocker::youtube_rules(app).await.to_js();
+    if let Ok(home) = "https://www.youtube.com/feed/you".parse() {
+        let _ = make(app, home, &brave);
+    }
+    CREATING.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn make(app: &AppHandle, url: Url, brave: &str) -> Result<(), String> {
     let window = app
         .get_window("main")
         .ok_or("StreamHub's window is missing")?;
@@ -241,6 +270,12 @@ fn make(
     let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(url))
         .initialization_script(&format!("{brave}\n{SCRIPT}"))
         .background_color(tauri::window::Color(14, 14, 20, 255))
+        .on_page_load(|page, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                LOADED.store(true, std::sync::atomic::Ordering::SeqCst);
+                place(&page);
+            }
+        })
         .on_navigation(move |url| {
             if allowed(url) {
                 return true;
@@ -250,13 +285,30 @@ fn make(
             }
             false
         });
+    // made out of sight; it comes into place once it has loaded
+    let (w, h) = PLACE
+        .lock()
+        .unwrap()
+        .map(|p| (p.2, p.3))
+        .unwrap_or((1280.0, 720.0));
     window
         .add_child(
             builder,
-            LogicalPosition::new(x, y),
-            LogicalSize::new(width, height),
+            LogicalPosition::new(-20_000.0, 0.0),
+            LogicalSize::new(w, h),
         )
         .map_err(|e| e.to_string())?;
+    // never wait more than 12 s for it
+    {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+            LOADED.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Some(page) = app.get_webview(LABEL) {
+                place(&page);
+            }
+        });
+    }
     watch_video(app.clone());
     Ok(())
 }
@@ -294,6 +346,7 @@ fn watch_video(app: AppHandle) {
 /// Hide the video page (Back, or another tab): out of sight and paused.
 #[tauri::command]
 pub async fn yw_hide(app: AppHandle) -> Result<(), String> {
+    *PLACE.lock().unwrap() = None;
     if let Some(page) = app.get_webview(LABEL) {
         let _ = page.eval(
             "window.__shHidden = true; for (const v of document.querySelectorAll('video')) v.pause();",

@@ -157,6 +157,8 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(10)).await;
                 let _ = adblocker::youtube_rules(&adblock_app).await;
+                // then YouTube's video page, so the first video opens quickly
+                watch_page::preload(&adblock_app).await;
             });
             // Deno for yt-dlp's YouTube challenges is fetched in the background (first time ~40 MB)
             let deno_app = app.handle().clone();
