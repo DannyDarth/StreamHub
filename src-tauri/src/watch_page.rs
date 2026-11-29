@@ -109,31 +109,49 @@ const SCRIPT: &str = r##"
   }, 300);
 
   // ---- SponsorBlock's segments on YouTube's progress bar, in their colours (as the extension does) ----
+  // YouTube redraws its bar, so the markers are put back whenever they're gone.
+  const progressBar = () => {
+    for (const sel of ["#movie_player .ytp-progress-bar", "#movie_player .ytp-progress-list", "#movie_player .ytp-progress-bar-container", "#movie_player [class*='progress-bar']"]) {
+      const el = document.querySelector(sel);
+      if (el && el.getBoundingClientRect().width > 50) return el;
+    }
+    return null;
+  };
   let drawn = "";
+  let told = "";
   setInterval(() => {
     const s = window.__shSegments;
-    const bar = document.querySelector("#movie_player .ytp-progress-bar");
     const video = document.querySelector("#movie_player video");
-    const ok = s && bar && video && s.id === videoId() && isFinite(video.duration) && video.duration > 0;
-    const key = ok ? `${s.id}:${video.duration}:${(s.segments || []).length}` : "";
-    if (key === drawn) return;
+    const bar = progressBar();
+    if (!s || s.id !== videoId()) return;
+    // once per video: how many segments SponsorBlock has
+    if (told !== s.id) {
+      told = s.id;
+      const n = (s.segments || []).filter((x) => x.action !== "off").length;
+      say(n ? `SponsorBlock: ${n} segment${n === 1 ? "" : "s"}` : "SponsorBlock: no segments for this video");
+    }
+    const ok = bar && video && isFinite(video.duration) && video.duration > 0;
+    const key = ok ? `${s.id}:${Math.round(video.duration)}:${(s.segments || []).length}` : "";
+    const layer = document.querySelector(".streamhub-sb-layer");
+    if (key === drawn && (!ok || (layer && layer.isConnected && layer.parentElement === bar))) return;
     drawn = key;
     document.querySelectorAll(".streamhub-sb-layer").forEach((el) => el.remove());
     if (!ok) return;
-    const layer = document.createElement("div");
-    layer.className = "streamhub-sb-layer";
-    layer.style.cssText = "position:absolute;left:0;right:0;top:0;bottom:0;pointer-events:none;z-index:40";
+    const fresh = document.createElement("div");
+    fresh.className = "streamhub-sb-layer";
+    fresh.style.cssText = "position:absolute;left:0;right:0;top:0;height:100%;min-height:3px;pointer-events:none;z-index:40";
+    if (getComputedStyle(bar).position === "static") bar.style.position = "relative";
     for (const seg of s.segments || []) {
       if (seg.action === "off") continue;
       const mark = document.createElement("div");
       const left = Math.max(0, Math.min(100, (seg.start / video.duration) * 100));
       const width = Math.max(0.3, Math.min(100 - left, ((seg.end - seg.start) / video.duration) * 100));
       mark.title = seg.name;
-      mark.style.cssText = `position:absolute;top:0;bottom:0;left:${left}%;width:${width}%;background:${seg.color || "#00d400"};opacity:0.85`;
-      layer.appendChild(mark);
+      mark.style.cssText = `position:absolute;top:0;bottom:0;left:${left}%;width:${width}%;background:${seg.color || "#00d400"};opacity:0.9`;
+      fresh.appendChild(mark);
     }
-    bar.appendChild(layer);
-  }, 700);
+    bar.appendChild(fresh);
+  }, 500);
 
   // ---- nothing plays while the page is out of sight (StreamHub's Back, another tab) ----
   document.addEventListener("play", (e) => {
