@@ -107,6 +107,33 @@ const SCRIPT: &str = r##"
     }
   }, 300);
 
+  // ---- SponsorBlock's segments on YouTube's progress bar, in their colours (as the extension does) ----
+  let drawn = "";
+  setInterval(() => {
+    const s = window.__shSegments;
+    const bar = document.querySelector("#movie_player .ytp-progress-bar");
+    const video = document.querySelector("#movie_player video");
+    const ok = s && bar && video && s.id === videoId() && isFinite(video.duration) && video.duration > 0;
+    const key = ok ? `${s.id}:${video.duration}:${(s.segments || []).length}` : "";
+    if (key === drawn) return;
+    drawn = key;
+    document.querySelectorAll(".streamhub-sb-layer").forEach((el) => el.remove());
+    if (!ok) return;
+    const layer = document.createElement("div");
+    layer.className = "streamhub-sb-layer";
+    layer.style.cssText = "position:absolute;left:0;right:0;top:0;bottom:0;pointer-events:none;z-index:40";
+    for (const seg of s.segments || []) {
+      if (seg.action === "off") continue;
+      const mark = document.createElement("div");
+      const left = Math.max(0, Math.min(100, (seg.start / video.duration) * 100));
+      const width = Math.max(0.3, Math.min(100 - left, ((seg.end - seg.start) / video.duration) * 100));
+      mark.title = seg.name;
+      mark.style.cssText = `position:absolute;top:0;bottom:0;left:${left}%;width:${width}%;background:${seg.color || "#00d400"};opacity:0.85`;
+      layer.appendChild(mark);
+    }
+    bar.appendChild(layer);
+  }, 700);
+
   // ---- nothing plays while the page is out of sight (StreamHub's Back, another tab) ----
   document.addEventListener("play", (e) => {
     if (window.__shHidden && e.target instanceof HTMLMediaElement) e.target.pause();
@@ -211,7 +238,38 @@ fn make(
             LogicalSize::new(width, height),
         )
         .map_err(|e| e.to_string())?;
+    watch_video(app.clone());
     Ok(())
+}
+
+/// The video the page is on: when it moves to another one (YouTube's next videos), StreamHub is
+/// told ("yt-watch-video", the id), so it looks up that one's SponsorBlock segments.
+fn watch_video(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut last = String::new();
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+            let Some(page) = app.get_webview(LABEL) else {
+                return;
+            };
+            let id = page
+                .url()
+                .ok()
+                .filter(|u| u.path() == "/watch")
+                .and_then(|u| {
+                    u.query_pairs()
+                        .find(|(k, _)| k == "v")
+                        .map(|(_, v)| v.into_owned())
+                })
+                .filter(|v| crate::ytdlp::valid_video_id(v));
+            if let Some(id) = id {
+                if id != last {
+                    last = id.clone();
+                    let _ = tauri::Emitter::emit(&app, "yt-watch-video", id);
+                }
+            }
+        }
+    });
 }
 
 /// Hide the video page (Back, or another tab): out of sight and paused.

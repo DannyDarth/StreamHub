@@ -3,6 +3,7 @@
 // page in the space under it while a video is open.
 
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { h } from "./ui";
 import * as sponsorblock from "./sponsorblock";
 import type { Settings } from "./types";
@@ -80,6 +81,7 @@ async function sendSegments(id: string) {
       end: s.end,
       action: actions[s.category] ?? "off",
       name: sponsorblock.categoryName(s.category),
+      color: sponsorblock.CATEGORIES.find((c) => c.id === s.category)?.color ?? "#00d400",
     })),
   });
   for (let i = 0; i < 12 && current?.id === id; i++) {
@@ -94,6 +96,15 @@ export function setUp(context: WatchCtx): void {
   window.addEventListener("resize", sync);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && current) close();
+  });
+  // the page moved to another video (YouTube's next videos): its SponsorBlock segments
+  void listen<string>("yt-watch-video", (e) => {
+    if (!current || e.payload === current.id) return;
+    current = { id: e.payload, title: "YouTube" };
+    // the page shows the new video's title under the player
+    title.textContent = "YouTube";
+    last = `${current.id}:${last.split(":").slice(1).join(":")}`;
+    void sendSegments(e.payload);
   });
 }
 
