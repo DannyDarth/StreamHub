@@ -56,10 +56,10 @@ function sync() {
     return;
   }
   const r = slot.getBoundingClientRect();
-  const key = `${current.id}:${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
+  const key = `${current.id}:${ctx.settings().ytBraveAdblock}:${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
   if (key === last) return;
   last = key;
-  void invoke("yw_show", { id: current.id, x: r.left, y: r.top, width: r.width, height: r.height }).catch(() => {
+  void invoke("yw_show", { id: current.id, x: r.left, y: r.top, width: r.width, height: r.height, brave: ctx.settings().ytBraveAdblock }).catch(() => {
     // still being made: try again
     last = "";
   });

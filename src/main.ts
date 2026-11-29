@@ -792,6 +792,11 @@ function ytSettings(): HTMLElement[] {
       "Videos open on YouTube's video page inside StreamHub: YouTube's player (every quality, captions, audio languages), its comments and next videos, and it remembers where you left off. Ads are blocked with Brave's engine and uBlock Origin's lists; SponsorBlock still skips. Off: StreamHub's own player (small player, comments panel).",
       "ytPlayOnPage",
     ),
+    checkbox(
+      "Block ads with Brave's engine",
+      "On YouTube's video page: Brave's ad-blocking engine with uBlock Origin's lists. StreamHub's own ad removal (and muting and skipping any ad that shows) runs either way. Turn off to compare if videos open slowly.",
+      "ytBraveAdblock",
+    ),
     h("h3", {}, "Filters"),
     checkbox(
       "Hide AI-labelled videos",

@@ -36,6 +36,7 @@ export const DEFAULTS: Settings = {
   ytHiddenWords: "",
   ytShortsEnglish: true,
   ytPlayOnPage: true,
+  ytBraveAdblock: true,
   ytHiddenChannels: [],
   crPlayInWindow: false,
 };

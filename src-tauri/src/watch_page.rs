@@ -20,6 +20,35 @@ static CREATING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 static LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Where StreamHub wants the page (x, y, width, height), for when it has loaded.
 static PLACE: std::sync::Mutex<Option<(f64, f64, f64, f64)>> = std::sync::Mutex::new(None);
+/// Whether the page was made with Brave's engine's rules (changing the setting makes it again).
+static MADE_WITH_BRAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Switch the page to another video the way YouTube does when one of its own links is clicked
+/// (no reload of the whole page).
+fn switch_js(id: &str) -> String {
+    format!(
+        r#"(() => {{ try {{
+  const app = document.querySelector("ytd-app");
+  if (!app) return;
+  const endpoint = {{
+    commandMetadata: {{ webCommandMetadata: {{ url: "/watch?v={id}", webPageType: "WEB_PAGE_TYPE_WATCH", rootVe: 3832 }} }},
+    watchEndpoint: {{ videoId: "{id}" }},
+  }};
+  app.dispatchEvent(new CustomEvent("yt-navigate", {{ bubbles: true, composed: true, detail: {{ endpoint }} }}));
+}} catch (e) {{}} }})();"#
+    )
+}
+
+fn page_video(page: &tauri::Webview) -> Option<String> {
+    page.url()
+        .ok()
+        .filter(|u| u.path() == "/watch")
+        .and_then(|u| {
+            u.query_pairs()
+                .find(|(k, _)| k == "v")
+                .map(|(_, v)| v.into_owned())
+        })
+}
 
 /// Runs in the video page before YouTube's own scripts.
 const SCRIPT: &str = r##"
@@ -196,36 +225,61 @@ pub async fn yw_show(
     y: f64,
     width: f64,
     height: f64,
+    brave: Option<bool>,
 ) -> Result<(), String> {
     let url = watch_url(&id)?;
+    let brave = brave.unwrap_or(true);
+    // the setting changed: the page is made again with (or without) Brave's engine
+    if let Some(page) = app.get_webview(LABEL) {
+        if MADE_WITH_BRAVE.load(std::sync::atomic::Ordering::SeqCst) != brave {
+            let _ = page.close();
+            LOADED.store(false, std::sync::atomic::Ordering::SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+    }
     let (width, height) = (width.max(1.0), height.max(1.0));
     *PLACE.lock().unwrap() = Some((x, y, width, height));
     if let Some(page) = app.get_webview(LABEL) {
         place(&page);
-        let same = page
-            .url()
-            .ok()
-            .and_then(|u| {
-                u.query_pairs()
-                    .find(|(k, _)| k == "v")
-                    .map(|(_, v)| v.into_owned())
-            })
-            .is_some_and(|v| v == id);
+        let same = page_video(&page).is_some_and(|v| v == id);
         if same {
             let _ = page.eval(
                 "if (window.__shHidden) { window.__shHidden = false; const v = document.querySelector('#movie_player video'); if (v) v.play().catch(() => {}); }",
             );
         } else {
             let _ = page.eval("window.__shHidden = false;");
-            let _ = page.navigate(url);
+            // YouTube's own switch first (about a second); a full load if it didn't take
+            let on_youtube = page
+                .url()
+                .ok()
+                .is_some_and(|u| u.host_str() == Some("www.youtube.com"));
+            if on_youtube {
+                let _ = page.eval(&switch_js(&id));
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    if let Some(page) = app.get_webview(LABEL) {
+                        if page_video(&page).is_none_or(|v| v != id) {
+                            let _ = page.navigate(url);
+                        }
+                    }
+                });
+            } else {
+                let _ = page.navigate(url);
+            }
         }
         return Ok(());
     }
     if CREATING.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return Err("busy".into());
     }
-    let brave = crate::adblocker::youtube_rules(&app).await.to_js();
-    let made = make(&app, url, &brave);
+    let rules = if brave {
+        crate::adblocker::youtube_rules(&app).await.to_js()
+    } else {
+        String::new()
+    };
+    MADE_WITH_BRAVE.store(brave, std::sync::atomic::Ordering::SeqCst);
+    let made = make(&app, url, &rules);
     CREATING.store(false, std::sync::atomic::Ordering::SeqCst);
     made
 }
