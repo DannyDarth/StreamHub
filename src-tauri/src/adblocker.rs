@@ -152,7 +152,7 @@ pub async fn youtube_rules(app: &AppHandle) -> PageRules {
 
 fn build(lists: Vec<String>, resources: Option<String>) -> PageRules {
     let mut set = FilterSet::new(false);
-    for list in &lists {
+    for list in lists {
         // uBlock Origin's own lists may use its trusted scriptlets
         let options = ParseOptions {
             permissions: adblock::resources::PermissionMask::from_bits(u8::MAX),
