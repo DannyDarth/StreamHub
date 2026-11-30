@@ -72,6 +72,18 @@ const SCRIPT: &str = r##"
   const addStyle = () => (document.head || document.documentElement).appendChild(style);
   if (document.documentElement) addStyle(); else document.addEventListener("DOMContentLoaded", addStyle);
 
+  // ---- the video page's own player: YouTube keeps other pages' players (a feed's preview player)
+  // in the page too, with the same id, so "#movie_player" alone can be the wrong one ----
+  const mainPlayer = () =>
+    document.querySelector("ytd-watch-flexy:not([hidden]) #movie_player") ||
+    document.querySelector("ytd-watch-flexy #movie_player") ||
+    document.querySelector("#movie_player");
+  const mainVideo = () => {
+    const p = mainPlayer();
+    return p ? p.querySelector("video") : null;
+  };
+  window.__shMainVideo = mainVideo;
+
   // ---- backup ad removal: ad placements out of YouTube's data ----
   const AD_KEYS = ["adPlacements", "adSlots", "playerAds", "adBreakHeartbeatParams"];
   const prune = (data) => {
@@ -100,8 +112,8 @@ const SCRIPT: &str = r##"
   // ---- an ad that shows anyway: muted, run to its end, skipped ----
   let mutedForAd = false;
   setInterval(() => {
-    const player = document.querySelector("#movie_player");
-    const video = document.querySelector("#movie_player video");
+    const player = mainPlayer();
+    const video = mainVideo();
     if (!player || !video) return;
     const ad = player.classList.contains("ad-showing") || player.classList.contains("ad-interrupting");
     if (ad) {
@@ -129,8 +141,8 @@ const SCRIPT: &str = r##"
   };
   setInterval(() => {
     const s = window.__shSegments;
-    const video = document.querySelector("#movie_player video");
-    const player = document.querySelector("#movie_player");
+    const video = mainVideo();
+    const player = mainPlayer();
     if (!s || !video || !player || s.id !== videoId() || player.classList.contains("ad-showing") || video.seeking) return;
     for (const seg of s.segments || []) {
       if (seg.action !== "skip") continue;
@@ -145,8 +157,10 @@ const SCRIPT: &str = r##"
   // ---- SponsorBlock's segments on YouTube's progress bar, in their colours (as the extension does) ----
   // YouTube redraws its bar, so the markers are put back whenever they're gone.
   const progressBar = () => {
-    for (const sel of ["#movie_player .ytp-progress-bar", "#movie_player .ytp-progress-list", "#movie_player .ytp-progress-bar-container", "#movie_player [class*='progress-bar']"]) {
-      const el = document.querySelector(sel);
+    const p = mainPlayer();
+    if (!p) return null;
+    for (const sel of [".ytp-progress-bar", ".ytp-progress-list", ".ytp-progress-bar-container", "[class*='progress-bar']"]) {
+      const el = p.querySelector(sel);
       if (el && el.getBoundingClientRect().width > 50) return el;
     }
     return null;
@@ -155,7 +169,7 @@ const SCRIPT: &str = r##"
   let told = "";
   setInterval(() => {
     const s = window.__shSegments;
-    const video = document.querySelector("#movie_player video");
+    const video = mainVideo();
     const bar = progressBar();
     if (!s || s.id !== videoId()) return;
     // once per video: how many segments SponsorBlock has
@@ -244,7 +258,7 @@ pub async fn yw_show(
         let same = page_video(&page).is_some_and(|v| v == id);
         if same {
             let _ = page.eval(
-                "if (window.__shHidden) { window.__shHidden = false; const v = document.querySelector('#movie_player video'); if (v) v.play().catch(() => {}); }",
+                "if (window.__shHidden) { window.__shHidden = false; const v = window.__shMainVideo ? window.__shMainVideo() : document.querySelector('#movie_player video'); if (v) v.play().catch(() => {}); }",
             );
         } else {
             let _ = page.eval("window.__shHidden = false;");
