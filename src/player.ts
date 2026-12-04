@@ -60,6 +60,8 @@ interface Current {
   qualities: Quality[];
   /** The quality playing (its name), kept when switching proxies. */
   quality: string | null;
+  /** Twitch's pieces have titles ("live", or an ad's): the piece playing decides the ad cover. */
+  fragTitles?: boolean;
 }
 
 interface Resolved {
@@ -70,6 +72,8 @@ interface Resolved {
   /** The proxy used (index in the list): after an ad, the next one is tried. */
   index: number;
   qualities: Quality[];
+  /** Every proxy had Twitch's ads: the ad break is hidden and muted (never shown). */
+  adBreak?: boolean;
 }
 
 interface Quality {
@@ -584,9 +588,12 @@ async function resolve() {
         ? null
         : r.direct
           ? status("warn", "Direct through your VPN", "No proxy worked")
-          : status("ok", "Ad-free stream", r.server ? `via ${r.server}` : "", r.server);
+          : r.adBreak
+            ? status("warn", "Ad break hidden", "Twitch has ads on every server right now: hidden and muted until the stream is back", r.server)
+            : status("ok", "Ad-free stream", r.server ? `via ${r.server}` : "", r.server);
     renderBar();
     play(r.url);
+    if (r.adBreak && session.platform === "twitch") setBlocking(true);
   } catch (e) {
     if (current === session) close(String(e));
   } finally {
@@ -655,9 +662,19 @@ function play(url: string) {
       setBlocking(false);
       renderBar();
       void resolve();
-    } else {
+    } else if (!session.fragTitles) {
+      // (once the pieces' titles are known, the piece playing decides: below)
       setBlocking(ads);
     }
+  });
+  // hidden exactly while an ad piece plays: Twitch titles its pieces "live", ads otherwise
+  // ("Amazon|…"), so the stream shows the moment the ad break ends
+  hls.on(Hls.Events.FRAG_CHANGED, (_event, data) => {
+    if (current !== session || session.platform !== "twitch" || !session.last) return;
+    const title = (data.frag as { title?: string | null }).title ?? "";
+    if (!title) return;
+    session.fragTitles = true;
+    setBlocking(!/^live/i.test(title));
   });
   hls.on(Hls.Events.ERROR, (_event, data) => {
     if (current !== session || !data.fatal) return;

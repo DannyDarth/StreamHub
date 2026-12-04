@@ -591,6 +591,8 @@ pub struct ResolvedStream {
     index: usize,
     /// The qualities the player can switch between (empty when unknown).
     qualities: Vec<crate::fastplay::Quality>,
+    /// Every proxy had Twitch's ads: the player hides the ad break (never shows it).
+    ad_break: bool,
 }
 
 fn first_url(lines: &[String]) -> Option<String> {
@@ -639,6 +641,7 @@ pub async fn resolve_stream(
                     direct: false,
                     index: 0,
                     qualities,
+                    ad_break: false,
                 });
             }
             Err(e) if e == "offline" => return Err("This channel isn't live.".into()),
@@ -662,6 +665,7 @@ pub async fn resolve_stream(
                         last: found.last,
                         direct: found.direct,
                         index: found.index,
+                        ad_break: found.ad_break,
                     })
                 }
                 Err(e) if e == "offline" => return Err("This channel isn't live.".into()),
@@ -747,6 +751,7 @@ pub async fn resolve_stream(
                 direct: tracker.direct,
                 index: attempt,
                 qualities: Vec::new(),
+                ad_break: false,
             })
         }
         _ => Err(explain_error(
