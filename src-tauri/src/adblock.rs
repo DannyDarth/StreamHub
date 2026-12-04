@@ -5,13 +5,24 @@
 
 use serde::Serialize;
 
-/// Proxies used when the user hasn't set their own list, in the order they are tried.
-pub const DEFAULT_PROXIES: [&str; 5] = [
+/// Proxies used when the user hasn't set their own list, in the order they are tried: TTV LOL
+/// PRO's (cdn-perfprod.com; North America first, then Europe, Asia, South America) and
+/// luminous-ttv's (luminous.dev). Each requests the stream from a country where Twitch doesn't
+/// show ads.
+pub const DEFAULT_PROXIES: [&str; 13] = [
     "httpproxy://firefox.api.cdn-perfprod.com:2023",
     "httpproxy://chromium.api.cdn-perfprod.com:2023",
     "https://lb-na.cdn-perfprod.com",
     "https://lb-eu.cdn-perfprod.com",
+    "https://lb-eu2.cdn-perfprod.com",
+    "https://lb-eu4.cdn-perfprod.com",
+    "https://lb-eu5.cdn-perfprod.com",
+    "https://lb-eu3.cdn-perfprod.com",
+    "https://lb-as.cdn-perfprod.com",
+    "https://lb-sa.cdn-perfprod.com",
     "https://eu.luminous.dev",
+    "https://eu2.luminous.dev",
+    "https://as.luminous.dev",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

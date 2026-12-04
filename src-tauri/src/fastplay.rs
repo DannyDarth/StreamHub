@@ -279,39 +279,57 @@ async fn token_and_master(
 }
 
 /// One route: the media playlist address for this quality, or why it failed.
-async fn try_route(
-    route: Route,
-    channel: String,
-    quality: String,
-) -> Result<(String, Vec<Quality>), String> {
+/// A playlist server's master playlist. Servers now answer at /live/<channel> (luminous-ttv and
+/// TTV LOL PRO's, as twitch-hls-client uses them); the old TTV.LOL address
+/// (/playlist/<channel>.m3u8) is tried after it, for servers that only have that.
+async fn playlist_server(base: &str, channel: &str) -> Result<(String, String), String> {
+    let client = client(None)?;
+    let mut last_error = String::from("no playlist");
+    for path in [
+        format!("live/{channel}"),
+        format!("playlist/{channel}.m3u8"),
+    ] {
+        let Ok(mut url) = reqwest::Url::parse(&format!("{}/{path}", base.trim_end_matches('/')))
+        else {
+            continue;
+        };
+        url.query_pairs_mut()
+            .append_pair("platform", "web")
+            .append_pair("allow_source", "true")
+            .append_pair("allow_audio_only", "true")
+            .append_pair("fast_bread", "true")
+            .append_pair("supported_codecs", "h264");
+        let res = match client.get(url.clone()).send().await {
+            Ok(res) => res,
+            Err(e) => {
+                last_error = e.to_string();
+                continue;
+            }
+        };
+        let status = res.status().as_u16();
+        let text = res.text().await.unwrap_or_default();
+        if valid_master(&text) {
+            return Ok((url.to_string(), text));
+        }
+        // 404 at /live: the channel isn't live
+        if status == 404 && path.starts_with("live/") {
+            return Err("offline".into());
+        }
+        last_error = format!("HTTP {status}");
+    }
+    Err(last_error)
+}
+
+/// What a route gave: the media playlist, the qualities, and whether Twitch put ads in it.
+type RouteResult = (String, Vec<Quality>, bool);
+
+async fn try_route(route: Route, channel: String, quality: String) -> Result<RouteResult, String> {
     let (master_url, master) = match &route {
         Route::Forward { host, port } => {
             token_and_master(&client(Some((host, *port)))?, &channel).await?
         }
         Route::Direct => token_and_master(&client(None)?, &channel).await?,
-        Route::Playlist { base } => {
-            let mut url = reqwest::Url::parse(&format!("{base}/playlist/{channel}.m3u8"))
-                .map_err(|e| e.to_string())?;
-            url.query_pairs_mut()
-                .append_pair("platform", "web")
-                .append_pair("allow_source", "true")
-                .append_pair("allow_audio_only", "true")
-                .append_pair("fast_bread", "true")
-                .append_pair("supported_codecs", "h264");
-            let res = client(None)?
-                .get(url.clone())
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
-            if res.status().as_u16() == 404 {
-                return Err("offline".into());
-            }
-            let text = res.text().await.map_err(|e| e.to_string())?;
-            if !valid_master(&text) {
-                return Err("no playlist".into());
-            }
-            (url.to_string(), text)
-        }
+        Route::Playlist { base } => playlist_server(base, &channel).await?,
     };
     let all = variants(&master, &master_url);
     let media = pick(&all, &quality).ok_or("no video")?;
@@ -324,10 +342,9 @@ async fn try_route(
         .text()
         .await
         .map_err(|e| e.to_string())?;
-    if has_ads(&playlist) {
-        return Err("ads".into());
-    }
-    Ok((media, qualities(&all)))
+    // a server whose stream starts with ads is only used when every one has them
+    let ads = has_ads(&playlist);
+    Ok((media, qualities(&all), ads))
 }
 
 #[derive(Serialize)]
@@ -340,6 +357,8 @@ pub struct Found {
     pub index: usize,
     pub last: bool,
     pub direct: bool,
+    /// Every server had Twitch's ads: the player hides the ad break.
+    pub ad_break: bool,
 }
 
 /// Find an ad-free Twitch stream, trying the proxies from `start` on (all at once; the first in
@@ -369,7 +388,7 @@ pub async fn twitch(
         .filter_map(|(i, entry)| Route::parse(entry).map(|r| (i, r)))
         .collect();
     let count = routes.len();
-    let mut results: Vec<Option<Result<(String, Vec<Quality>), String>>> = vec![None; count];
+    let mut results: Vec<Option<Result<RouteResult, String>>> = vec![None; count];
     let mut set = JoinSet::new();
     for (pos, (_, route)) in routes.iter().enumerate() {
         let (route, channel, quality) = (route.clone(), channel.to_string(), quality.to_string());
@@ -382,7 +401,7 @@ pub async fn twitch(
         for (pos, result) in results.iter().enumerate() {
             match result {
                 None => break,
-                Some(Ok((url, qualities))) => {
+                Some(Ok((url, qualities, false))) => {
                     let (index, route) = &routes[pos];
                     return Ok(Found {
                         url: url.clone(),
@@ -391,9 +410,11 @@ pub async fn twitch(
                         index: *index,
                         last: pos + 1 >= count,
                         direct: false,
+                        ad_break: false,
                     });
                 }
-                Some(Err(_)) => continue,
+                // with ads: only if none is without (below)
+                Some(Ok(_)) | Some(Err(_)) => continue,
             }
         }
     }
@@ -404,8 +425,28 @@ pub async fn twitch(
     if all_offline {
         return Err("offline".into());
     }
+    // every server has Twitch's ads (it shows them everywhere at times, e.g. a pre-roll): the
+    // first that works is used, and StreamHub's player hides and mutes the ad break until the
+    // stream is back (it never shows it); no other server is tried after it
+    if let Some((pos, (url, qualities, _))) =
+        results.iter().enumerate().find_map(|(pos, r)| match r {
+            Some(Ok(found)) => Some((pos, found)),
+            _ => None,
+        })
+    {
+        let (index, route) = &routes[pos];
+        return Ok(Found {
+            url: url.clone(),
+            qualities: qualities.clone(),
+            server: Some(route.label()),
+            index: *index,
+            last: true,
+            direct: false,
+            ad_break: true,
+        });
+    }
     if direct {
-        let (url, qualities) =
+        let (url, qualities, _) =
             try_route(Route::Direct, channel.to_string(), quality.to_string()).await?;
         return Ok(Found {
             url,
@@ -414,6 +455,7 @@ pub async fn twitch(
             index: list.len(),
             last: true,
             direct: true,
+            ad_break: false,
         });
     }
     Err("no-ad-free".into())
