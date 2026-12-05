@@ -564,11 +564,13 @@ async function playBackup(session: Current) {
   if (session.onBackup || session.backupLooking || !session.mainUrl) return;
   if (session.backupMissed && Date.now() - session.backupMissed < BACKUP_RETRY_MS) return;
   session.backupLooking = true;
+  setNotice("Ad break: looking for an ad-free copy…");
   let url: string | null = null;
   try {
     url = await invoke<string>("twitch_backup", { channel: session.channel, proxies: ctx.settings().proxies ?? [] });
-  } catch {
+  } catch (e) {
     session.backupMissed = Date.now();
+    if (current === session && session.blocking) setNotice(`Ad break: hidden until the stream is back (no ad-free copy: ${String(e)})`);
   } finally {
     session.backupLooking = false;
   }

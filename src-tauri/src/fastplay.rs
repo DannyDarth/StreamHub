@@ -420,11 +420,12 @@ const BACKUP_PLAYER_TYPES: [&str; 5] =
     ["autoplay", "picture-by-picture", "embed", "popout", "site"];
 
 /// An ad-free copy of the stream for the ad break: its media playlist (through StreamHub), or
-/// Err when every kind of player has the ads too. Asked through the forward proxies in the list
-/// first, then directly.
+/// Err when every kind of player has the ads too. Asked directly, and through the forward proxies
+/// in the list.
 pub async fn backup(channel: &str, proxies: &[String]) -> Result<String, String> {
     let channel = channel.to_ascii_lowercase();
-    let mut clients = Vec::new();
+    // your own connection first (quickest), then the forward proxies
+    let mut clients = vec![client(None)?];
     let list: Vec<String> = if proxies.is_empty() {
         crate::adblock::DEFAULT_PROXIES
             .iter()
@@ -440,7 +441,6 @@ pub async fn backup(channel: &str, proxies: &[String]) -> Result<String, String>
             }
         }
     }
-    clients.push(client(None)?);
     // every kind of player through every way at once; the first in this order that's ad-free wins
     let mut tasks = Vec::new();
     for player_type in BACKUP_PLAYER_TYPES {
