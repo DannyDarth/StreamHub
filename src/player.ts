@@ -534,8 +534,13 @@ function playlistHasAds(details: unknown): boolean {
 
 /** Black out and mute an ad that got through (no proxy left to switch to). */
 function setBlocking(on: boolean) {
+  if (current && current.blocking !== on) applyBlocking(on);
+  // look for an ad-free copy to play instead (after the cover is up)
   if (on && current?.platform === "twitch" && !current.onBackup) void playBackup(current);
-  if (!current || current.blocking === on) return;
+}
+
+function applyBlocking(on: boolean) {
+  if (!current) return;
   current.blocking = on;
   host.classList.toggle("blocking", on);
   video.muted = on ? true : savedMuted;
