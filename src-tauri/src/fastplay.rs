@@ -294,6 +294,10 @@ async fn token_and_master_signed(
         {
             return Err(format!("Twitch: {message}"));
         }
+        if player_type != "embed" {
+            let raw = token.to_string();
+            return Err(format!("no token ({})", &raw[..raw.len().min(160)]));
+        }
         return Err("offline".into());
     };
     let mut url = reqwest::Url::parse(&format!(
@@ -317,6 +321,10 @@ async fn token_and_master_signed(
         .await
         .map_err(|e| e.to_string())?;
     if master.status().as_u16() == 404 {
+        if player_type != "embed" {
+            let body = master.text().await.unwrap_or_default();
+            return Err(format!("usher 404 ({})", &body[..body.len().min(160)]));
+        }
         return Err("offline".into());
     }
     let text = master.text().await.map_err(|e| e.to_string())?;
