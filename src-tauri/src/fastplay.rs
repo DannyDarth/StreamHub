@@ -248,9 +248,14 @@ async fn token_and_master_as(
     channel: &str,
     player_type: &str,
 ) -> Result<(String, String), String> {
+    let platform = if player_type == "autoplay" {
+        "android"
+    } else {
+        "site"
+    };
     let body = serde_json::json!({
         "operationName": "PlaybackAccessToken",
-        "variables": { "isLive": true, "login": channel, "isVod": false, "vodID": "", "playerType": player_type, "platform": if player_type == "autoplay" { "android" } else { "site" } },
+        "variables": { "isLive": true, "login": channel, "isVod": false, "vodID": "", "playerType": player_type, "platform": platform },
         "extensions": { "persistedQuery": { "version": 1, "sha256Hash": TOKEN_HASH } }
     });
     let token: serde_json::Value = client
