@@ -285,12 +285,19 @@ async fn token_and_master(
 async fn playlist_server(base: &str, channel: &str) -> Result<(String, String), String> {
     let client = client(None)?;
     let mut last_error = String::from("no playlist");
-    for path in [
-        format!("live/{channel}"),
-        format!("playlist/{channel}.m3u8"),
-    ] {
-        let Ok(mut url) = reqwest::Url::parse(&format!("{}/{path}", base.trim_end_matches('/')))
-        else {
+    // a full address with the channel in it ("…/live/[channel]"), or a server to ask at its
+    // addresses
+    let addresses = if base.contains("[channel]") {
+        vec![base.replace("[channel]", channel)]
+    } else {
+        let base = base.trim_end_matches('/');
+        vec![
+            format!("{base}/live/{channel}"),
+            format!("{base}/playlist/{channel}.m3u8"),
+        ]
+    };
+    for address in addresses {
+        let Ok(mut url) = reqwest::Url::parse(&address) else {
             continue;
         };
         url.query_pairs_mut()
@@ -312,7 +319,7 @@ async fn playlist_server(base: &str, channel: &str) -> Result<(String, String), 
             return Ok((url.to_string(), text));
         }
         // 404 at /live: the channel isn't live
-        if status == 404 && path.starts_with("live/") {
+        if status == 404 && address.contains("/live/") {
             return Err("offline".into());
         }
         last_error = format!("HTTP {status}");
