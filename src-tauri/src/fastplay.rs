@@ -400,17 +400,33 @@ async fn try_route(route: Route, channel: String, quality: String) -> Result<Rou
     Ok((media, qualities(&all), ads))
 }
 
-/// One kind of player's copy of the stream, if it's ad-free.
-async fn backup_copy(c: &reqwest::Client, channel: &str, player_type: &str) -> Option<String> {
-    let (master_url, master) = token_and_master_as(c, channel, player_type).await.ok()?;
+/// One kind of player's copy of the stream if it's ad-free, else why not.
+async fn backup_copy(
+    c: &reqwest::Client,
+    channel: &str,
+    player_type: &str,
+) -> Result<String, String> {
+    let (master_url, master) = token_and_master_as(c, channel, player_type)
+        .await
+        .map_err(|e| format!("token: {e}"))?;
     let all = variants(&master, &master_url);
-    let media = pick(&all, "best")?;
-    let res = client(None).ok()?.get(&media).send().await.ok()?;
+    let media = pick(&all, "best").ok_or("no video")?;
+    let res = client(None)?
+        .get(&media)
+        .send()
+        .await
+        .map_err(|e| format!("playlist: {e}"))?;
     if !res.status().is_success() {
-        return None;
+        return Err(format!("playlist: HTTP {}", res.status().as_u16()));
     }
-    let playlist = res.text().await.ok()?;
-    (playlist.contains("#EXTINF") && !has_ads(&playlist)).then(|| proxied(&media))
+    let playlist = res.text().await.map_err(|e| e.to_string())?;
+    if !playlist.contains("#EXTINF") {
+        return Err("empty playlist".into());
+    }
+    if has_ads(&playlist) {
+        return Err("ads".into());
+    }
+    Ok(proxied(&media))
 }
 
 /// Twitch gives other kinds of player (the small autoplay player, picture-in-picture…) their own
@@ -451,12 +467,26 @@ pub async fn backup(channel: &str, proxies: &[String]) -> Result<String, String>
             }));
         }
     }
-    for task in tasks {
-        if let Ok(Some(url)) = task.await {
-            return Ok(url);
+    let mut why: Vec<String> = Vec::new();
+    for (i, task) in tasks.into_iter().enumerate() {
+        match task.await {
+            Ok(Ok(url)) => return Ok(url),
+            Ok(Err(e)) => {
+                let player_type = BACKUP_PLAYER_TYPES[i / clients.len()];
+                let way = if i % clients.len() == 0 {
+                    "you"
+                } else {
+                    "proxy"
+                };
+                let line = format!("{player_type} ({way}): {e}");
+                if why.len() < 6 {
+                    why.push(line);
+                }
+            }
+            Err(e) => why.push(e.to_string()),
         }
     }
-    Err("no ad-free copy".into())
+    Err(why.join("; "))
 }
 
 #[derive(Serialize)]
