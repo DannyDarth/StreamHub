@@ -8,6 +8,7 @@ mod fastplay;
 mod kick;
 mod shorts_page;
 mod streamlink;
+mod twitch_web;
 mod updater;
 mod watch_page;
 mod youtube;
@@ -64,6 +65,9 @@ pub fn run() {
             streamlink::watch,
             streamlink::resolve_stream,
             streamlink::twitch_backup,
+            twitch_web::twitch_web_login,
+            twitch_web::twitch_web_logout,
+            twitch_web::twitch_web_signed_in,
             streamlink::stop,
             streamlink::streamlink_info,
             badge::badge_hide,
@@ -111,6 +115,7 @@ pub fn run() {
             ytdlp::yt_stream,
         ])
         .setup(|app| {
+            twitch_web::load(app.handle());
             let show = MenuItem::with_id(app, "show", "Show StreamHub", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit StreamHub", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;

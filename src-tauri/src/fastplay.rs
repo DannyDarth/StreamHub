@@ -28,6 +28,8 @@ pub enum Route {
     Playlist { base: String },
     /// Twitch itself (only for "Direct through my VPN").
     Direct,
+    /// Twitch directly, asked with your Twitch sign-in (Settings → Twitch).
+    Signed,
 }
 
 impl Route {
@@ -53,6 +55,7 @@ impl Route {
             Route::Forward { host, port } => format!("{host}:{port}"),
             Route::Playlist { base } => base.trim_start_matches("https://").to_string(),
             Route::Direct => "Twitch".into(),
+            Route::Signed => "Twitch (as you)".into(),
         }
     }
 }
@@ -248,6 +251,16 @@ async fn token_and_master_as(
     channel: &str,
     player_type: &str,
 ) -> Result<(String, String), String> {
+    token_and_master_signed(client, channel, player_type, None).await
+}
+
+/// As `token_and_master_as`, with your Twitch sign-in (`auth`, sent to Twitch only).
+async fn token_and_master_signed(
+    client: &reqwest::Client,
+    channel: &str,
+    player_type: &str,
+    auth: Option<&str>,
+) -> Result<(String, String), String> {
     let platform = if player_type == "autoplay" {
         "android"
     } else {
@@ -258,9 +271,13 @@ async fn token_and_master_as(
         "variables": { "isLive": true, "login": channel, "isVod": false, "vodID": "", "playerType": player_type, "platform": platform },
         "extensions": { "persistedQuery": { "version": 1, "sha256Hash": TOKEN_HASH } }
     });
-    let token: serde_json::Value = client
+    let mut request = client
         .post("https://gql.twitch.tv/gql")
-        .header("Client-ID", GQL_CLIENT_ID)
+        .header("Client-ID", GQL_CLIENT_ID);
+    if let Some(auth) = auth {
+        request = request.header("Authorization", format!("OAuth {auth}"));
+    }
+    let token: serde_json::Value = request
         .json(&body)
         .send()
         .await
@@ -360,6 +377,10 @@ async fn try_route(route: Route, channel: String, quality: String) -> Result<Rou
             token_and_master(&client(Some((host, *port)))?, &channel).await?
         }
         Route::Direct => token_and_master(&client(None)?, &channel).await?,
+        Route::Signed => {
+            let auth = crate::twitch_web::token().ok_or("not signed in")?;
+            token_and_master_signed(&client(None)?, &channel, "site", Some(&auth)).await?
+        }
         Route::Playlist { base } => playlist_server(base, &channel).await?,
     };
     let all = variants(&master, &master_url);
@@ -471,12 +492,17 @@ pub async fn twitch(
             .map(|s| s.to_string())
             .collect();
     }
-    let routes: Vec<(usize, Route)> = list
+    let mut routes: Vec<(usize, Route)> = list
         .iter()
         .enumerate()
         .skip(start)
         .filter_map(|(i, entry)| Route::parse(entry).map(|r| (i, r)))
         .collect();
+    // signed in on Twitch's page: Twitch as you too (it may skip the opening ad, or have none with a
+    // subscription or Turbo); used like a server, only when its stream has no ads
+    if start == 0 && crate::twitch_web::token().is_some() {
+        routes.insert(0, (0, Route::Signed));
+    }
     let count = routes.len();
     let mut results: Vec<Option<Result<RouteResult, String>>> = vec![None; count];
     let mut set = JoinSet::new();
