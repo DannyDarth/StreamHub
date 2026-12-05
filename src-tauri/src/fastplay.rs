@@ -266,25 +266,40 @@ async fn token_and_master_signed(
     } else {
         "site"
     };
-    let body = serde_json::json!({
+    // Twitch's saved query first, then the query written out (Twitch sometimes answers the saved one
+    // with nothing outside its own pages)
+    let saved = serde_json::json!({
         "operationName": "PlaybackAccessToken",
         "variables": { "isLive": true, "login": channel, "isVod": false, "vodID": "", "playerType": player_type, "platform": platform },
         "extensions": { "persistedQuery": { "version": 1, "sha256Hash": TOKEN_HASH } }
     });
-    let mut request = client
-        .post("https://gql.twitch.tv/gql")
-        .header("Client-ID", GQL_CLIENT_ID);
-    if let Some(auth) = auth {
-        request = request.header("Authorization", format!("OAuth {auth}"));
+    let written = serde_json::json!({
+        "operationName": "PlaybackAccessToken_Template",
+        "query": "query PlaybackAccessToken_Template($login: String!, $isLive: Boolean!, $vodID: ID!, $isVod: Boolean!, $playerType: String!, $platform: String!) { streamPlaybackAccessToken(channelName: $login, params: {platform: $platform, playerBackend: \"mediaplayer\", playerType: $playerType}) @include(if: $isLive) { value signature __typename } videoPlaybackAccessToken(id: $vodID, params: {platform: $platform, playerBackend: \"mediaplayer\", playerType: $playerType}) @include(if: $isVod) { value signature __typename } }",
+        "variables": { "isLive": true, "login": channel, "isVod": false, "vodID": "", "playerType": player_type, "platform": platform }
+    });
+    let mut token = serde_json::Value::Null;
+    for body in [&saved, &written] {
+        let mut request = client
+            .post("https://gql.twitch.tv/gql")
+            .header("Client-ID", GQL_CLIENT_ID)
+            .header("Origin", "https://www.twitch.tv")
+            .header("Referer", "https://www.twitch.tv/");
+        if let Some(auth) = auth {
+            request = request.header("Authorization", format!("OAuth {auth}"));
+        }
+        token = request
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        if token["data"]["streamPlaybackAccessToken"]["value"].is_string() {
+            break;
+        }
     }
-    let token: serde_json::Value = request
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
     let t = &token["data"]["streamPlaybackAccessToken"];
     let (Some(value), Some(signature)) = (t["value"].as_str(), t["signature"].as_str()) else {
         // Twitch's own error (e.g. a failed check), else the channel isn't live
