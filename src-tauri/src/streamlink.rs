@@ -317,7 +317,7 @@ pub fn build_args(
             args.push(dir.clone().into_os_string());
         }
         args.push("--twitch-proxy-playlist".into());
-        args.push(rotation.playlist().into());
+        args.push(adblock::plugin_playlist(&rotation.playlist()).into());
         if settings.direct {
             args.push("--twitch-proxy-playlist-fallback".into());
         }
@@ -943,7 +943,7 @@ mod tests {
                 "--plugin-dirs",
                 "plugins",
                 "--twitch-proxy-playlist",
-                "https://a,https://b",
+                "https://a/live/[channel],https://a,https://b/live/[channel],https://b",
                 "--twitch-backup-stream",
                 "twitch.tv/chan",
                 "best",
