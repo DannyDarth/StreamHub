@@ -6,6 +6,7 @@ mod chat;
 mod crunchyroll;
 mod fastplay;
 mod kick;
+mod links;
 mod shorts_page;
 mod streamlink;
 mod updater;
@@ -41,11 +42,14 @@ pub fn show_main(app: &AppHandle) {
 }
 
 pub fn run() {
+    links::remember_launch_link();
     tauri::Builder::default()
         // first: a second StreamHub stops here and the one already running comes forward (from
         // the tray too)
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             show_main(app);
+            // started with a YouTube link (streamhub://, from the browser extension): open it here
+            links::second_instance(app, args);
         }))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
@@ -88,6 +92,8 @@ pub fn run() {
             crunchyroll::cr_close_tab,
             crunchyroll::cr_episodes_in_window,
             open_release_page,
+            links::take_launch_link,
+            links::install_browser_extension,
             updater::update_supported,
             updater::download_update,
             updater::restart_to_update,
@@ -110,6 +116,8 @@ pub fn run() {
             ytdlp::yt_stream,
         ])
         .setup(|app| {
+            // streamhub:// links (the browser extension's) open StreamHub
+            std::thread::spawn(links::register_scheme);
             let show = MenuItem::with_id(app, "show", "Show StreamHub", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit StreamHub", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
