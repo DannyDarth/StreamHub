@@ -63,9 +63,17 @@ pub fn has_ads(playlist: &str) -> bool {
     lower.contains("twitch-stitched-ad")
         || lower.contains("\"stitched-ad-")
         || lower.contains("x-tv-twitch-ad-")
-        || playlist
-            .lines()
-            .any(|l| l.starts_with("#EXTINF") && l.contains("Amazon"))
+        || playlist.lines().any(ad_piece)
+}
+
+/// A piece Twitch titles as anything but "live" is an ad ("Amazon|…", "DCM|…", "InnovidAds…"):
+/// some copies of a stream carry the ad without the ad markers.
+fn ad_piece(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("#EXTINF:") else {
+        return false;
+    };
+    let title = rest.split_once(',').map(|(_, t)| t.trim()).unwrap_or("");
+    !title.is_empty() && !title.to_ascii_lowercase().starts_with("live")
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -539,6 +547,17 @@ pub async fn twitch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ads_without_markers() {
+        assert!(has_ads(
+            "#EXTM3U\n#EXTINF:2.000,DCM|2660|x\nhttps://a/1.ts\n"
+        ));
+        assert!(has_ads("#EXTINF:2.0,InnovidAds\nhttps://a/1.ts\n"));
+        assert!(!has_ads(
+            "#EXTINF:2.002,live\nhttps://a/1.ts\n#EXTINF:2.000,\nhttps://a/2.ts\n"
+        ));
+    }
 
     const MASTER: &str = "#EXTM3U\n\
 #EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"chunked\",NAME=\"1080p60\"\n\

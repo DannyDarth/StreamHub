@@ -527,7 +527,9 @@ function playlistHasAds(details: unknown): boolean {
     if (cls === "twitch-stitched-ad" || String(range.id ?? "").startsWith("stitched-ad")) return true;
     if (Object.keys(range.attr ?? {}).some((k) => k.startsWith("X-TV-TWITCH-AD"))) return true;
   }
-  return (d.fragments ?? []).some((f) => typeof f.title === "string" && f.title.startsWith("Amazon"));
+  // a piece titled anything but "live" is an ad ("Amazon|…", "DCM|…", "InnovidAds…"); some copies carry
+  // the ad without the markers above
+  return (d.fragments ?? []).some((f) => typeof f.title === "string" && f.title.trim() !== "" && !/^live/i.test(f.title.trim()));
 }
 
 /** Black out and mute an ad that got through (no proxy left to switch to). */
