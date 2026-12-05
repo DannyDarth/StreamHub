@@ -7,6 +7,24 @@ use std::sync::RwLock;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 static TOKEN: RwLock<Option<String>> = RwLock::new(None);
+static DEVICE: RwLock<Option<String>> = RwLock::new(None);
+const DEVICE_FILE: &str = "twitch-device-id";
+
+/// StreamHub's own Twitch device ID, kept between runs (like a browser's). Twitch shows a device
+/// the opening ad once, then leaves it out for a while (on any channel): StreamHub's player plays
+/// that ad hidden and muted, so later streams start straight away.
+pub fn device_id() -> String {
+    if let Some(id) = DEVICE.read().ok().and_then(|d| d.clone()) {
+        return id;
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let id = format!("{:032x}", nanos ^ ((std::process::id() as u128) << 64));
+    *DEVICE.write().unwrap() = Some(id.clone());
+    id
+}
 const FILE: &str = "twitch-web-token";
 const LABEL: &str = "twitch-web-login";
 
@@ -19,8 +37,20 @@ fn path(app: &AppHandle) -> Option<std::path::PathBuf> {
     Some(app.path().app_local_data_dir().ok()?.join(FILE))
 }
 
-/// At startup: the saved sign-in.
+/// At startup: the saved sign-in and device ID.
 pub fn load(app: &AppHandle) {
+    if let Ok(dir) = app.path().app_local_data_dir() {
+        let file = dir.join(DEVICE_FILE);
+        match std::fs::read_to_string(&file) {
+            Ok(id) if id.trim().len() == 32 && id.trim().chars().all(|c| c.is_ascii_hexdigit()) => {
+                *DEVICE.write().unwrap() = Some(id.trim().to_string());
+            }
+            _ => {
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = std::fs::write(file, device_id());
+            }
+        }
+    }
     let Some(p) = path(app) else { return };
     if let Ok(text) = std::fs::read_to_string(p) {
         let t = text.trim();

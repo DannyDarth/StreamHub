@@ -54,7 +54,7 @@ impl Route {
         match self {
             Route::Forward { host, port } => format!("{host}:{port}"),
             Route::Playlist { base } => base.trim_start_matches("https://").to_string(),
-            Route::Direct => "Twitch".into(),
+            Route::Direct => "Twitch (your connection)".into(),
             Route::Signed => "Twitch (as you)".into(),
         }
     }
@@ -273,7 +273,8 @@ async fn token_and_master_signed(
     });
     let mut request = client
         .post("https://gql.twitch.tv/gql")
-        .header("Client-ID", GQL_CLIENT_ID);
+        .header("Client-ID", GQL_CLIENT_ID)
+        .header("X-Device-Id", crate::twitch_web::device_id());
     if let Some(auth) = auth {
         request = request.header("Authorization", format!("OAuth {auth}"));
     }
@@ -503,6 +504,12 @@ pub async fn twitch(
     if start == 0 && crate::twitch_web::token().is_some() {
         routes.insert(0, (0, Route::Signed));
     }
+    // Twitch from your own connection, as StreamHub's device: after it has been shown the opening
+    // ad once (hidden and muted in StreamHub's player), Twitch leaves the ad out for a while, so
+    // this is often ad-free when every server has the ad. Only used without ads (or hidden).
+    if !direct {
+        routes.push((list.len(), Route::Direct));
+    }
     let count = routes.len();
     let mut results: Vec<Option<Result<RouteResult, String>>> = vec![None; count];
     let mut set = JoinSet::new();
@@ -544,12 +551,18 @@ pub async fn twitch(
     // every server has Twitch's ads (it shows them everywhere at times, e.g. a pre-roll): the
     // first that works is used, and StreamHub's player hides and mutes the ad break until the
     // stream is back (it never shows it); no other server is tried after it
-    if let Some((pos, (url, qualities, _))) =
-        results.iter().enumerate().find_map(|(pos, r)| match r {
-            Some(Ok(found)) => Some((pos, found)),
-            _ => None,
-        })
-    {
+    // (your own connection first: Twitch counts the hidden ad for StreamHub's device, so the next
+    // streams start without it)
+    let ok = |pos: usize| matches!(results[pos], Some(Ok(_)));
+    let direct_pos = routes
+        .iter()
+        .position(|(_, r)| matches!(r, Route::Direct))
+        .filter(|&p| ok(p));
+    let fallback = direct_pos.or_else(|| (0..results.len()).find(|&p| ok(p)));
+    if let Some((pos, (url, qualities, _))) = fallback.and_then(|pos| match &results[pos] {
+        Some(Ok(found)) => Some((pos, found)),
+        _ => None,
+    }) {
         let (index, route) = &routes[pos];
         return Ok(Found {
             url: url.clone(),
