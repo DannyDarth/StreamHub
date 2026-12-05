@@ -603,6 +603,12 @@ fn first_url(lines: &[String]) -> Option<String> {
         .map(str::to_string)
 }
 
+/// An ad-free copy of a Twitch stream for an ad break (lower quality), for StreamHub's player.
+#[tauri::command]
+pub async fn twitch_backup(channel: String, proxies: Vec<String>) -> Result<String, String> {
+    crate::fastplay::backup(&channel, &proxies).await
+}
+
 /// Play in StreamHub: find the stream's (ad-free) playlist address with Streamlink, without
 /// starting a player. `attempt` picks the proxy tried first (0 = the first in the list): after
 /// an ad, StreamHub's player asks again with the next one.

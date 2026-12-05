@@ -63,6 +63,7 @@ pub fn run() {
             auth::twitch_login,
             streamlink::watch,
             streamlink::resolve_stream,
+            streamlink::twitch_backup,
             streamlink::stop,
             streamlink::streamlink_info,
             badge::badge_hide,

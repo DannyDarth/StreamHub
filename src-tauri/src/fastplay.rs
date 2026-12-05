@@ -229,9 +229,18 @@ async fn token_and_master(
     client: &reqwest::Client,
     channel: &str,
 ) -> Result<(String, String), String> {
+    token_and_master_as(client, channel, "embed").await
+}
+
+/// The master playlist Twitch gives a kind of player ("embed", "autoplay", "picture-by-picture"…).
+async fn token_and_master_as(
+    client: &reqwest::Client,
+    channel: &str,
+    player_type: &str,
+) -> Result<(String, String), String> {
     let body = serde_json::json!({
         "operationName": "PlaybackAccessToken",
-        "variables": { "isLive": true, "login": channel, "isVod": false, "vodID": "", "playerType": "embed", "platform": "site" },
+        "variables": { "isLive": true, "login": channel, "isVod": false, "vodID": "", "playerType": player_type, "platform": "site" },
         "extensions": { "persistedQuery": { "version": 1, "sha256Hash": TOKEN_HASH } }
     });
     let token: serde_json::Value = client
@@ -278,7 +287,6 @@ async fn token_and_master(
     Ok((url.to_string(), text))
 }
 
-/// One route: the media playlist address for this quality, or why it failed.
 /// A playlist server's master playlist. Servers now answer at /live/<channel> (luminous-ttv and
 /// TTV LOL PRO's, as twitch-hls-client uses them); the old TTV.LOL address
 /// (/playlist/<channel>.m3u8) is tried after it, for servers that only have that.
@@ -330,6 +338,7 @@ async fn playlist_server(base: &str, channel: &str) -> Result<(String, String), 
 /// What a route gave: the media playlist, the qualities, and whether Twitch put ads in it.
 type RouteResult = (String, Vec<Quality>, bool);
 
+/// One route: the media playlist address for this quality, or why it failed.
 async fn try_route(route: Route, channel: String, quality: String) -> Result<RouteResult, String> {
     let (master_url, master) = match &route {
         Route::Forward { host, port } => {
@@ -352,6 +361,65 @@ async fn try_route(route: Route, channel: String, quality: String) -> Result<Rou
     // a server whose stream starts with ads is only used when every one has them
     let ads = has_ads(&playlist);
     Ok((media, qualities(&all), ads))
+}
+
+/// One kind of player's copy of the stream, if it's ad-free.
+async fn backup_copy(c: &reqwest::Client, channel: &str, player_type: &str) -> Option<String> {
+    let (master_url, master) = token_and_master_as(c, channel, player_type).await.ok()?;
+    let all = variants(&master, &master_url);
+    let media = pick(&all, "best")?;
+    let res = client(None).ok()?.get(&media).send().await.ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let playlist = res.text().await.ok()?;
+    (playlist.contains("#EXTINF") && !has_ads(&playlist)).then(|| proxied(&media))
+}
+
+/// Twitch gives other kinds of player (the small autoplay player, picture-in-picture…) their own
+/// copy of a stream, often without the ad break, in a lower quality. During an ad break StreamHub's
+/// player plays one of those instead (the same as the plugin's backup stream).
+const BACKUP_PLAYER_TYPES: [&str; 5] =
+    ["autoplay", "picture-by-picture", "embed", "popout", "site"];
+
+/// An ad-free copy of the stream for the ad break: its media playlist (through StreamHub), or
+/// Err when every kind of player has the ads too. Asked through the forward proxies in the list
+/// first, then directly.
+pub async fn backup(channel: &str, proxies: &[String]) -> Result<String, String> {
+    let channel = channel.to_ascii_lowercase();
+    let mut clients = Vec::new();
+    let list: Vec<String> = if proxies.is_empty() {
+        crate::adblock::DEFAULT_PROXIES
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    } else {
+        proxies.to_vec()
+    };
+    for entry in &list {
+        if let Some(Route::Forward { host, port }) = Route::parse(entry) {
+            if let Ok(c) = client(Some((host.as_str(), port))) {
+                clients.push(c);
+            }
+        }
+    }
+    clients.push(client(None)?);
+    // every kind of player through every way at once; the first in this order that's ad-free wins
+    let mut tasks = Vec::new();
+    for player_type in BACKUP_PLAYER_TYPES {
+        for c in &clients {
+            let (c, channel) = (c.clone(), channel.clone());
+            tasks.push(tauri::async_runtime::spawn(async move {
+                backup_copy(&c, &channel, player_type).await
+            }));
+        }
+    }
+    for task in tasks {
+        if let Ok(Some(url)) = task.await {
+            return Ok(url);
+        }
+    }
+    Err("no ad-free copy".into())
 }
 
 #[derive(Serialize)]
