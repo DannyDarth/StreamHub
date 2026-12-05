@@ -273,8 +273,7 @@ async fn token_and_master_signed(
     });
     let mut request = client
         .post("https://gql.twitch.tv/gql")
-        .header("Client-ID", GQL_CLIENT_ID)
-        .header("X-Device-Id", crate::twitch_web::device_id());
+        .header("Client-ID", GQL_CLIENT_ID);
     if let Some(auth) = auth {
         request = request.header("Authorization", format!("OAuth {auth}"));
     }
@@ -288,6 +287,13 @@ async fn token_and_master_signed(
         .map_err(|e| e.to_string())?;
     let t = &token["data"]["streamPlaybackAccessToken"];
     let (Some(value), Some(signature)) = (t["value"].as_str(), t["signature"].as_str()) else {
+        // Twitch's own error (e.g. a failed check), else the channel isn't live
+        if let Some(message) = token["errors"][0]["message"]
+            .as_str()
+            .or(token["error"].as_str())
+        {
+            return Err(format!("Twitch: {message}"));
+        }
         return Err("offline".into());
     };
     let mut url = reqwest::Url::parse(&format!(
