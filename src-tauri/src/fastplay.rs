@@ -28,6 +28,8 @@ pub enum Route {
     Playlist { base: String },
     /// Twitch itself (only for "Direct through my VPN").
     Direct,
+    /// Twitch directly, asked with your Twitch sign-in (Settings → Twitch).
+    Signed,
 }
 
 impl Route {
@@ -52,7 +54,8 @@ impl Route {
         match self {
             Route::Forward { host, port } => format!("{host}:{port}"),
             Route::Playlist { base } => base.trim_start_matches("https://").to_string(),
-            Route::Direct => "Twitch".into(),
+            Route::Direct => "Twitch (your connection)".into(),
+            Route::Signed => "Twitch (as you)".into(),
         }
     }
 }
@@ -63,9 +66,17 @@ pub fn has_ads(playlist: &str) -> bool {
     lower.contains("twitch-stitched-ad")
         || lower.contains("\"stitched-ad-")
         || lower.contains("x-tv-twitch-ad-")
-        || playlist
-            .lines()
-            .any(|l| l.starts_with("#EXTINF") && l.contains("Amazon"))
+        || playlist.lines().any(ad_piece)
+}
+
+/// A piece Twitch titles as anything but "live" is an ad ("Amazon|…", "DCM|…", "InnovidAds…"):
+/// some copies of a stream carry the ad without the ad markers.
+fn ad_piece(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("#EXTINF:") else {
+        return false;
+    };
+    let title = rest.split_once(',').map(|(_, t)| t.trim()).unwrap_or("");
+    !title.is_empty() && !title.to_ascii_lowercase().starts_with("live")
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -229,14 +240,44 @@ async fn token_and_master(
     client: &reqwest::Client,
     channel: &str,
 ) -> Result<(String, String), String> {
+    token_and_master_as(client, channel, "embed").await
+}
+
+/// The master playlist Twitch gives a kind of player ("embed", "autoplay", "picture-by-picture"…).
+/// The autoplay player is asked for as Android's (as TwitchAdSolutions' vaft does): its copy is
+/// the one most often without the ad break.
+async fn token_and_master_as(
+    client: &reqwest::Client,
+    channel: &str,
+    player_type: &str,
+) -> Result<(String, String), String> {
+    token_and_master_signed(client, channel, player_type, None).await
+}
+
+/// As `token_and_master_as`, with your Twitch sign-in (`auth`, sent to Twitch only).
+async fn token_and_master_signed(
+    client: &reqwest::Client,
+    channel: &str,
+    player_type: &str,
+    auth: Option<&str>,
+) -> Result<(String, String), String> {
+    let platform = if player_type == "autoplay" {
+        "android"
+    } else {
+        "site"
+    };
     let body = serde_json::json!({
         "operationName": "PlaybackAccessToken",
-        "variables": { "isLive": true, "login": channel, "isVod": false, "vodID": "", "playerType": "embed", "platform": "site" },
+        "variables": { "isLive": true, "login": channel, "isVod": false, "vodID": "", "playerType": player_type, "platform": platform },
         "extensions": { "persistedQuery": { "version": 1, "sha256Hash": TOKEN_HASH } }
     });
-    let token: serde_json::Value = client
+    let mut request = client
         .post("https://gql.twitch.tv/gql")
-        .header("Client-ID", GQL_CLIENT_ID)
+        .header("Client-ID", GQL_CLIENT_ID);
+    if let Some(auth) = auth {
+        request = request.header("Authorization", format!("OAuth {auth}"));
+    }
+    let token: serde_json::Value = request
         .json(&body)
         .send()
         .await
@@ -246,6 +287,13 @@ async fn token_and_master(
         .map_err(|e| e.to_string())?;
     let t = &token["data"]["streamPlaybackAccessToken"];
     let (Some(value), Some(signature)) = (t["value"].as_str(), t["signature"].as_str()) else {
+        // Twitch's own error (e.g. a failed check), else the channel isn't live
+        if let Some(message) = token["errors"][0]["message"]
+            .as_str()
+            .or(token["error"].as_str())
+        {
+            return Err(format!("Twitch: {message}"));
+        }
         return Err("offline".into());
     };
     let mut url = reqwest::Url::parse(&format!(
@@ -278,19 +326,25 @@ async fn token_and_master(
     Ok((url.to_string(), text))
 }
 
-/// One route: the media playlist address for this quality, or why it failed.
 /// A playlist server's master playlist. Servers now answer at /live/<channel> (luminous-ttv and
 /// TTV LOL PRO's, as twitch-hls-client uses them); the old TTV.LOL address
 /// (/playlist/<channel>.m3u8) is tried after it, for servers that only have that.
 async fn playlist_server(base: &str, channel: &str) -> Result<(String, String), String> {
     let client = client(None)?;
     let mut last_error = String::from("no playlist");
-    for path in [
-        format!("live/{channel}"),
-        format!("playlist/{channel}.m3u8"),
-    ] {
-        let Ok(mut url) = reqwest::Url::parse(&format!("{}/{path}", base.trim_end_matches('/')))
-        else {
+    // a full address with the channel in it ("…/live/[channel]"), or a server to ask at its
+    // addresses
+    let addresses = if base.contains("[channel]") {
+        vec![base.replace("[channel]", channel)]
+    } else {
+        let base = base.trim_end_matches('/');
+        vec![
+            format!("{base}/live/{channel}"),
+            format!("{base}/playlist/{channel}.m3u8"),
+        ]
+    };
+    for address in addresses {
+        let Ok(mut url) = reqwest::Url::parse(&address) else {
             continue;
         };
         url.query_pairs_mut()
@@ -312,7 +366,7 @@ async fn playlist_server(base: &str, channel: &str) -> Result<(String, String), 
             return Ok((url.to_string(), text));
         }
         // 404 at /live: the channel isn't live
-        if status == 404 && path.starts_with("live/") {
+        if status == 404 && address.contains("/live/") {
             return Err("offline".into());
         }
         last_error = format!("HTTP {status}");
@@ -323,12 +377,17 @@ async fn playlist_server(base: &str, channel: &str) -> Result<(String, String), 
 /// What a route gave: the media playlist, the qualities, and whether Twitch put ads in it.
 type RouteResult = (String, Vec<Quality>, bool);
 
+/// One route: the media playlist address for this quality, or why it failed.
 async fn try_route(route: Route, channel: String, quality: String) -> Result<RouteResult, String> {
     let (master_url, master) = match &route {
         Route::Forward { host, port } => {
             token_and_master(&client(Some((host, *port)))?, &channel).await?
         }
         Route::Direct => token_and_master(&client(None)?, &channel).await?,
+        Route::Signed => {
+            let auth = crate::twitch_web::token().ok_or("not signed in")?;
+            token_and_master_signed(&client(None)?, &channel, "site", Some(&auth)).await?
+        }
         Route::Playlist { base } => playlist_server(base, &channel).await?,
     };
     let all = variants(&master, &master_url);
@@ -345,6 +404,95 @@ async fn try_route(route: Route, channel: String, quality: String) -> Result<Rou
     // a server whose stream starts with ads is only used when every one has them
     let ads = has_ads(&playlist);
     Ok((media, qualities(&all), ads))
+}
+
+/// One kind of player's copy of the stream if it's ad-free, else why not.
+async fn backup_copy(
+    c: &reqwest::Client,
+    channel: &str,
+    player_type: &str,
+) -> Result<String, String> {
+    let (master_url, master) = token_and_master_as(c, channel, player_type)
+        .await
+        .map_err(|e| format!("token: {e}"))?;
+    let all = variants(&master, &master_url);
+    let media = pick(&all, "best").ok_or("no video")?;
+    let res = client(None)?
+        .get(&media)
+        .send()
+        .await
+        .map_err(|e| format!("playlist: {e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("playlist: HTTP {}", res.status().as_u16()));
+    }
+    let playlist = res.text().await.map_err(|e| e.to_string())?;
+    if !playlist.contains("#EXTINF") {
+        return Err("empty playlist".into());
+    }
+    if has_ads(&playlist) {
+        return Err("ads".into());
+    }
+    Ok(proxied(&media))
+}
+
+/// Twitch gives other kinds of player (the small autoplay player, picture-in-picture…) their own
+/// copy of a stream, often without the ad break, in a lower quality. During an ad break StreamHub's
+/// player plays one of those instead (the same as the plugin's backup stream).
+const BACKUP_PLAYER_TYPES: [&str; 5] =
+    ["autoplay", "picture-by-picture", "embed", "popout", "site"];
+
+/// An ad-free copy of the stream for the ad break: its media playlist (through StreamHub), or
+/// Err when every kind of player has the ads too. Asked directly, and through the forward proxies
+/// in the list.
+pub async fn backup(channel: &str, proxies: &[String]) -> Result<String, String> {
+    let channel = channel.to_ascii_lowercase();
+    // your own connection first (quickest), then the forward proxies
+    let mut clients = vec![client(None)?];
+    let list: Vec<String> = if proxies.is_empty() {
+        crate::adblock::DEFAULT_PROXIES
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    } else {
+        proxies.to_vec()
+    };
+    for entry in &list {
+        if let Some(Route::Forward { host, port }) = Route::parse(entry) {
+            if let Ok(c) = client(Some((host.as_str(), port))) {
+                clients.push(c);
+            }
+        }
+    }
+    // every kind of player through every way at once; the first in this order that's ad-free wins
+    let mut tasks = Vec::new();
+    for player_type in BACKUP_PLAYER_TYPES {
+        for c in &clients {
+            let (c, channel) = (c.clone(), channel.clone());
+            tasks.push(tauri::async_runtime::spawn(async move {
+                backup_copy(&c, &channel, player_type).await
+            }));
+        }
+    }
+    let mut why: Vec<String> = Vec::new();
+    for (i, task) in tasks.into_iter().enumerate() {
+        match task.await {
+            Ok(Ok(url)) => return Ok(url),
+            Ok(Err(e)) => {
+                let player_type = BACKUP_PLAYER_TYPES[i / clients.len()];
+                let way = if i % clients.len() == 0 {
+                    "you"
+                } else {
+                    "proxy"
+                };
+                let line = format!("{player_type} ({way}): {e}");
+                if why.len() < 6 {
+                    why.push(line);
+                }
+            }
+            Err(e) => why.push(e.to_string()),
+        }
+    }
+    Err(why.join("; "))
 }
 
 #[derive(Serialize)]
@@ -381,12 +529,23 @@ pub async fn twitch(
             .map(|s| s.to_string())
             .collect();
     }
-    let routes: Vec<(usize, Route)> = list
+    let mut routes: Vec<(usize, Route)> = list
         .iter()
         .enumerate()
         .skip(start)
         .filter_map(|(i, entry)| Route::parse(entry).map(|r| (i, r)))
         .collect();
+    // signed in on Twitch's page: Twitch as you too (it may skip the opening ad, or have none with a
+    // subscription or Turbo); used like a server, only when its stream has no ads
+    if start == 0 && crate::twitch_web::token().is_some() {
+        routes.insert(0, (0, Route::Signed));
+    }
+    // Twitch from your own connection, as StreamHub's device: after it has been shown the opening
+    // ad once (hidden and muted in StreamHub's player), Twitch leaves the ad out for a while, so
+    // this is often ad-free when every server has the ad. Only used without ads (or hidden).
+    if !direct {
+        routes.push((list.len(), Route::Direct));
+    }
     let count = routes.len();
     let mut results: Vec<Option<Result<RouteResult, String>>> = vec![None; count];
     let mut set = JoinSet::new();
@@ -428,12 +587,18 @@ pub async fn twitch(
     // every server has Twitch's ads (it shows them everywhere at times, e.g. a pre-roll): the
     // first that works is used, and StreamHub's player hides and mutes the ad break until the
     // stream is back (it never shows it); no other server is tried after it
-    if let Some((pos, (url, qualities, _))) =
-        results.iter().enumerate().find_map(|(pos, r)| match r {
-            Some(Ok(found)) => Some((pos, found)),
-            _ => None,
-        })
-    {
+    // (your own connection first: Twitch counts the hidden ad for StreamHub's device, so the next
+    // streams start without it)
+    let ok = |pos: usize| matches!(results[pos], Some(Ok(_)));
+    let direct_pos = routes
+        .iter()
+        .position(|(_, r)| matches!(r, Route::Direct))
+        .filter(|&p| ok(p));
+    let fallback = direct_pos.or_else(|| (0..results.len()).find(|&p| ok(p)));
+    if let Some((pos, (url, qualities, _))) = fallback.and_then(|pos| match &results[pos] {
+        Some(Ok(found)) => Some((pos, found)),
+        _ => None,
+    }) {
         let (index, route) = &routes[pos];
         return Ok(Found {
             url: url.clone(),
@@ -464,6 +629,17 @@ pub async fn twitch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ads_without_markers() {
+        assert!(has_ads(
+            "#EXTM3U\n#EXTINF:2.000,DCM|2660|x\nhttps://a/1.ts\n"
+        ));
+        assert!(has_ads("#EXTINF:2.0,InnovidAds\nhttps://a/1.ts\n"));
+        assert!(!has_ads(
+            "#EXTINF:2.002,live\nhttps://a/1.ts\n#EXTINF:2.000,\nhttps://a/2.ts\n"
+        ));
+    }
 
     const MASTER: &str = "#EXTM3U\n\
 #EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"chunked\",NAME=\"1080p60\"\n\

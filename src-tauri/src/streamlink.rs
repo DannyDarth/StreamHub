@@ -317,7 +317,7 @@ pub fn build_args(
             args.push(dir.clone().into_os_string());
         }
         args.push("--twitch-proxy-playlist".into());
-        args.push(rotation.playlist().into());
+        args.push(adblock::plugin_playlist(&rotation.playlist()).into());
         if settings.direct {
             args.push("--twitch-proxy-playlist-fallback".into());
         }
@@ -601,6 +601,12 @@ fn first_url(lines: &[String]) -> Option<String> {
         .map(|l| l.trim())
         .find(|l| l.starts_with("https://") || l.starts_with("http://"))
         .map(str::to_string)
+}
+
+/// An ad-free copy of a Twitch stream for an ad break (lower quality), for StreamHub's player.
+#[tauri::command]
+pub async fn twitch_backup(channel: String, proxies: Vec<String>) -> Result<String, String> {
+    crate::fastplay::backup(&channel, &proxies).await
 }
 
 /// Play in StreamHub: find the stream's (ad-free) playlist address with Streamlink, without
@@ -943,7 +949,7 @@ mod tests {
                 "--plugin-dirs",
                 "plugins",
                 "--twitch-proxy-playlist",
-                "https://a,https://b",
+                "https://a/live/[channel],https://a,https://b/live/[channel],https://b",
                 "--twitch-backup-stream",
                 "twitch.tv/chan",
                 "best",
