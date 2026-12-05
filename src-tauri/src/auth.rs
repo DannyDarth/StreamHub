@@ -8,7 +8,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
 
 pub const CLIENT_ID: &str = "phiay4sq36lfv9zu7cbqwz2ndnesfd8";
@@ -199,11 +198,7 @@ pub async fn twitch_login(app: tauri::AppHandle) -> Result<String, String> {
         .map_err(|e| e.to_string())??;
 
     // bring StreamHub back to the front
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+    crate::show_main(&app);
     Ok(token)
 }
 

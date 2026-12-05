@@ -29,8 +29,11 @@ fn open_release_page(app: AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-fn show_main(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+/// Bring the main window back. It's looked up as a window, not a webview window: once StreamHub
+/// adds its own webviews to it (chat, YouTube's pages), Tauri stops treating it as one, and the
+/// webview-window lookup finds nothing.
+pub fn show_main(app: &AppHandle) {
+    if let Some(window) = app.get_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
