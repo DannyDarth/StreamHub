@@ -241,6 +241,8 @@ async fn token_and_master(
 }
 
 /// The master playlist Twitch gives a kind of player ("embed", "autoplay", "picture-by-picture"…).
+/// The autoplay player is asked for as Android's (as TwitchAdSolutions' vaft does): its copy is
+/// the one most often without the ad break.
 async fn token_and_master_as(
     client: &reqwest::Client,
     channel: &str,
@@ -248,7 +250,7 @@ async fn token_and_master_as(
 ) -> Result<(String, String), String> {
     let body = serde_json::json!({
         "operationName": "PlaybackAccessToken",
-        "variables": { "isLive": true, "login": channel, "isVod": false, "vodID": "", "playerType": player_type, "platform": "site" },
+        "variables": { "isLive": true, "login": channel, "isVod": false, "vodID": "", "playerType": player_type, "platform": if player_type == "autoplay" { "android" } else { "site" } },
         "extensions": { "persistedQuery": { "version": 1, "sha256Hash": TOKEN_HASH } }
     });
     let token: serde_json::Value = client
