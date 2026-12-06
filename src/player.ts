@@ -668,6 +668,9 @@ async function resolve() {
     }
     return;
   }
+  // opening a Twitch stream: the ad-free copy is looked for at the same time, in case the stream
+  // starts with an ad (it's ready then, with no extra wait)
+  if (session.platform === "twitch" && !session.mainUrl && !session.backupPrefetch) void findBackup(session);
   try {
     const settings = ctx.settings();
     const r = await invoke<Resolved>("resolve_stream", {
@@ -695,7 +698,7 @@ async function resolve() {
             : status("ok", "Ad-free stream", r.server ? `via ${r.server}` : "", r.server);
     renderBar();
     // every server has the ad: the ad-free copy is looked for right away, while the stream loads
-    if (r.adBreak && session.platform === "twitch") void findBackup(session);
+    if (r.adBreak && session.platform === "twitch" && !session.backupPrefetch) void findBackup(session);
     play(r.url);
     if (r.adBreak && session.platform === "twitch") setBlocking(true);
   } catch (e) {

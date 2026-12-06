@@ -558,8 +558,27 @@ pub async fn twitch(
         let (route, channel, quality) = (route.clone(), channel.to_string(), quality.to_string());
         set.spawn(async move { (pos, try_route(route, channel, quality).await) });
     }
-    while let Some(joined) = set.join_next().await {
+    // a slow or dead server doesn't hold the stream up: once one has answered, the others get
+    // a little longer (1.5 s if it's ad-free, 3 s if it has the ad), then the best so far is used
+    let mut deadline: Option<tokio::time::Instant> = None;
+    loop {
+        let joined = match deadline {
+            Some(d) => match tokio::time::timeout_at(d, set.join_next()).await {
+                Ok(j) => j,
+                Err(_) => break,
+            },
+            None => set.join_next().await,
+        };
+        let Some(joined) = joined else { break };
         let Ok((pos, result)) = joined else { continue };
+        let wait = match &result {
+            Ok((_, _, false)) => Some(Duration::from_millis(1500)),
+            Ok(_) => Some(Duration::from_secs(3)),
+            Err(_) => None,
+        };
+        if let (Some(w), None) = (wait, deadline) {
+            deadline = Some(tokio::time::Instant::now() + w);
+        }
         results[pos] = Some(result);
         // the first route in the list that isn't still pending decides
         for (pos, result) in results.iter().enumerate() {
@@ -581,6 +600,25 @@ pub async fn twitch(
                 Some(Ok(_)) | Some(Err(_)) => continue,
             }
         }
+    }
+    set.abort_all();
+    // time's up: the first ad-free one that answered, if any
+    if let Some((pos, (url, qualities, _))) =
+        results.iter().enumerate().find_map(|(pos, r)| match r {
+            Some(Ok(found)) if !found.2 => Some((pos, found)),
+            _ => None,
+        })
+    {
+        let (index, route) = &routes[pos];
+        return Ok(Found {
+            url: url.clone(),
+            qualities: qualities.clone(),
+            server: Some(route.label()),
+            index: *index,
+            last: pos + 1 >= count,
+            direct: false,
+            ad_break: false,
+        });
     }
     let all_offline = !results.is_empty()
         && results
