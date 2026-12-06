@@ -560,7 +560,7 @@ function textHasAds(text: string): boolean {
   return /twitch-stitched-ad|X-TV-TWITCH-AD|"stitched-ad-|#EXTINF:[\d.]+,(?!live)[^\n]+/i.test(text);
 }
 
-const BACKUP_RETRY_MS = 15_000;
+const BACKUP_RETRY_MS = 5_000;
 
 /** During an ad break, play an ad-free copy of the stream (another kind of player's, in a lower
  *  quality) instead of the black screen, and go back to the stream when the ad break is over.

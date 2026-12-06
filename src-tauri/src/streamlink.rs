@@ -614,6 +614,9 @@ pub async fn twitch_backup(
     // then StreamHub's own requests
     let page_error = match crate::twitch_page::backup(&app, &channel).await {
         Ok(url) => return Ok(crate::fastplay::proxied(&url)),
+        // Twitch answered the page: every copy has the ad right now (StreamHub's own requests get
+        // nothing from Twitch, so there's no use asking them)
+        Err(e) if e.contains(": ads") => return Err(e),
         Err(e) => e,
     };
     crate::fastplay::backup(&channel, &proxies)
