@@ -604,6 +604,11 @@ async function playBackup(session: Current, switching = false) {
   }
   // gone, or the ad break ended meanwhile
   if (!url || current !== session || !session.blocking) return;
+  startBackup(session, url);
+}
+
+/** Play the ad-free copy until the stream's own playlist is ad-free again. */
+function startBackup(session: Current, url: string) {
   session.onBackup = true;
   const mainUrl = session.mainUrl;
   setBlocking(false);
@@ -697,10 +702,24 @@ async function resolve() {
             ? status("warn", "Ad break hidden", "Twitch has ads on every server right now: hidden and muted until the stream is back", r.server)
             : status("ok", "Ad-free stream", r.server ? `via ${r.server}` : "", r.server);
     renderBar();
-    // every server has the ad: the ad-free copy is looked for right away, while the stream loads
-    if (r.adBreak && session.platform === "twitch" && !session.backupPrefetch) void findBackup(session);
+    if (r.adBreak && session.platform === "twitch") {
+      // every server has the ad: straight to the ad-free copy (looked for since the stream was
+      // opened), without loading the ad first; the stream itself only if there's no copy soon
+      if (!session.backupPrefetch) void findBackup(session);
+      applyBlocking(true);
+      const pre = session.backupPrefetch!;
+      const url = await Promise.race([pre.promise, new Promise<null>((r) => setTimeout(() => r(null), 6000))]);
+      if (current !== session) return;
+      if (url) {
+        session.backupPrefetch = undefined;
+        startBackup(session, url);
+        return;
+      }
+      play(r.url);
+      setBlocking(true);
+      return;
+    }
     play(r.url);
-    if (r.adBreak && session.platform === "twitch") setBlocking(true);
   } catch (e) {
     if (current === session) close(String(e));
   } finally {
@@ -777,7 +796,10 @@ function play(url: string) {
       return;
     }
     if (ads && !session.last && !ctx.settings().direct) {
-      // switch proxies before the ad plays
+      // switch proxies before the ad plays (and look for the ad-free copy meanwhile, in case every
+      // server has the ad)
+      const pre = session.backupPrefetch;
+      if (!pre || Date.now() - pre.at > 20_000) void findBackup(session);
       session.attempt += 1;
       session.status = status("warn", "Switching proxy", "Ad detected, trying the next server");
       setBlocking(false);
