@@ -93,6 +93,28 @@ pub fn parse_event(line: &str) -> Option<Event> {
     None
 }
 
+/// The list for the plugin's `--twitch-proxy-playlist`: each playlist server is asked at its current
+/// address (`/live/<channel>`, luminous-ttv and TTV LOL PRO) first, then at the old TTV.LOL one
+/// (`/playlist/<channel>.m3u8`, what the plugin asks a bare server for). Without this the plugin only
+/// tried the old address, which luminous now answers with an error, so it found no ad-free stream.
+pub fn plugin_playlist(list: &str) -> String {
+    let mut out = Vec::new();
+    for entry in list.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+        let bare = entry.starts_with("https://")
+            && !entry.contains("[channel]")
+            && entry
+                .trim_start_matches("https://")
+                .trim_end_matches('/')
+                .find('/')
+                .is_none();
+        if bare {
+            out.push(format!("{}/live/[channel]", entry.trim_end_matches('/')));
+        }
+        out.push(entry.to_string());
+    }
+    out.join(",")
+}
+
 /// The proxy list passed to `--twitch-proxy-playlist`. After an ad, StreamHub restarts Streamlink
 /// with the list rotated so the next server is tried first. Each server is tried first at most once.
 #[derive(Debug, Clone)]
@@ -228,6 +250,14 @@ impl Tracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asks_servers_at_their_current_address_first() {
+        assert_eq!(
+            plugin_playlist("httpproxy://a.com:2023,https://eu.luminous.dev,https://x.com/live/[channel]"),
+            "httpproxy://a.com:2023,https://eu.luminous.dev/live/[channel],https://eu.luminous.dev,https://x.com/live/[channel]"
+        );
+    }
 
     #[test]
     fn strips_prefixes() {

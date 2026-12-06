@@ -317,7 +317,7 @@ pub fn build_args(
             args.push(dir.clone().into_os_string());
         }
         args.push("--twitch-proxy-playlist".into());
-        args.push(rotation.playlist().into());
+        args.push(adblock::plugin_playlist(&rotation.playlist()).into());
         if settings.direct {
             args.push("--twitch-proxy-playlist-fallback".into());
         }
@@ -603,6 +603,45 @@ fn first_url(lines: &[String]) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The stream asked for as you (signed in to Twitch in StreamHub), if it has no ad: the media
+/// playlist for the quality, and the qualities.
+async fn signed_stream(
+    app: &AppHandle,
+    channel: &str,
+    quality: &str,
+) -> Result<(String, Vec<crate::fastplay::Quality>), String> {
+    let master = crate::twitch_page::signed_master(app, channel).await?;
+    let (media, qualities) = crate::fastplay::from_master(&master, quality).await?;
+    if crate::fastplay::media_has_ads(&media).await? {
+        return Err("ads".into());
+    }
+    Ok((media, qualities))
+}
+
+/// An ad-free copy of a Twitch stream for an ad break (lower quality), for StreamHub's player.
+#[tauri::command]
+pub async fn twitch_backup(
+    app: AppHandle,
+    channel: String,
+    proxies: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    // from a hidden Twitch page first (Twitch answers StreamHub's own requests with nothing): an
+    // ad-free copy, or the copies with the ad for the player to watch until one's ad ends
+    let page_error = match crate::twitch_page::backup(&app, &channel).await {
+        Ok(found) => {
+            return Ok(serde_json::json!({
+                "url": found.url.as_deref().map(crate::fastplay::proxied),
+                "waiting": found.waiting.iter().map(|u| crate::fastplay::proxied(u)).collect::<Vec<_>>(),
+            }))
+        }
+        Err(e) => e,
+    };
+    crate::fastplay::backup(&channel, &proxies)
+        .await
+        .map(|url| serde_json::json!({ "url": url, "waiting": [] }))
+        .map_err(|e| format!("Twitch page: {page_error}. StreamHub: {e}"))
+}
+
 /// Play in StreamHub: find the stream's (ad-free) playlist address with Streamlink, without
 /// starting a player. `attempt` picks the proxy tried first (0 = the first in the list): after
 /// an ad, StreamHub's player asks again with the next one.
@@ -648,15 +687,40 @@ pub async fn resolve_stream(
             Err(_) => {}
         },
         Platform::Twitch if settings.proxy_enabled && find_plugin(&app).is_some() => {
-            match crate::fastplay::twitch(
+            // signed in to Twitch in StreamHub: the stream as you, from the hidden Twitch page, at
+            // the same time (Twitch often leaves the opening ad out for a signed-in viewer)
+            let signed = {
+                let (app, channel, quality) =
+                    (app.clone(), channel.clone(), settings.quality.clone());
+                tauri::async_runtime::spawn(
+                    async move { signed_stream(&app, &channel, &quality).await },
+                )
+            };
+            let fast = crate::fastplay::twitch(
                 &channel,
                 &settings.quality,
                 &settings.proxies,
                 attempt,
                 settings.direct,
             )
-            .await
-            {
+            .await;
+            // a server's stream without the ad first; else yours, if it has no ad
+            if !matches!(&fast, Ok(f) if !f.ad_break) {
+                if let Ok(Ok(Ok((url, qualities)))) =
+                    tokio::time::timeout(std::time::Duration::from_secs(8), signed).await
+                {
+                    return Ok(ResolvedStream {
+                        url: crate::fastplay::proxied(&url),
+                        qualities,
+                        server: Some("Twitch (signed in)".into()),
+                        last: true,
+                        direct: false,
+                        index: attempt,
+                        ad_break: false,
+                    });
+                }
+            }
+            match fast {
                 Ok(found) => {
                     return Ok(ResolvedStream {
                         url: crate::fastplay::proxied(&found.url),
@@ -943,7 +1007,7 @@ mod tests {
                 "--plugin-dirs",
                 "plugins",
                 "--twitch-proxy-playlist",
-                "https://a,https://b",
+                "https://a/live/[channel],https://a,https://b/live/[channel],https://b",
                 "--twitch-backup-stream",
                 "twitch.tv/chan",
                 "best",

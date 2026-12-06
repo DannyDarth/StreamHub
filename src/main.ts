@@ -628,6 +628,41 @@ function searchForm(): HTMLElement {
   );
 }
 
+// ---- Twitch: signed in on Twitch's page (fewer ad breaks) ----
+
+let twitchPageSignedIn: boolean | null = null;
+function checkTwitchPage() {
+  void invoke<boolean>("twitch_page_signed_in")
+    .then((v) => (twitchPageSignedIn = v))
+    .catch(() => (twitchPageSignedIn = false))
+    .finally(() => render());
+}
+checkTwitchPage();
+
+async function twitchPageLogin() {
+  try {
+    await invoke("twitch_page_login");
+    state.message = "Sign in to Twitch in the window that opened. It closes by itself once you're signed in.";
+  } catch (e) {
+    state.error = String(e);
+  }
+  render();
+}
+
+async function twitchPageLogout() {
+  await invoke("twitch_page_logout").catch(() => {});
+  twitchPageSignedIn = false;
+  render();
+}
+
+void listen("twitch-page-login-closed", () => {
+  state.message = "";
+  twitchPageSignedIn = null;
+  render();
+  // the Twitch page reloads with the sign-in first
+  setTimeout(checkTwitchPage, 4000);
+});
+
 // ---- YouTube ----
 
 let ytChecked = false;
@@ -1406,6 +1441,22 @@ function settingsView(): HTMLElement {
                 : "The ad blocking plugin wasn't found. StreamHub won't play Twitch streams while it's missing.",
             ),
             checkbox("Block ads", "Play Twitch streams through ad-free proxies. If an ad gets through, StreamHub switches to the next proxy.", "proxyEnabled"),
+            h("h3", {}, "Fewer ad breaks: sign in to Twitch"),
+            h(
+              "div",
+              { class: "kick-account" },
+              twitchPageSignedIn === null
+                ? h("span", { class: "muted" }, "Checking…")
+                : twitchPageSignedIn
+                  ? h("span", { class: "muted" }, "Signed in to Twitch in StreamHub. ")
+                  : h("button", { onclick: () => void twitchPageLogin() }, "Sign in on Twitch's page"),
+              twitchPageSignedIn ? h("button", { class: "link", onclick: () => void twitchPageLogout() }, "Sign out") : null,
+            ),
+            h(
+              "small",
+              { class: "muted" },
+              "StreamHub then also asks Twitch for the stream as you, the way twitch.tv does in your browser. Twitch often leaves the opening ad out for a signed-in viewer, so streams start at full quality straight away. A stream with an ad is still never played. Your sign-in stays in StreamHub's Twitch page and is only sent to Twitch.",
+            ),
             !s.proxyEnabled ? h("p", { class: "warning" }, "Ad blocking is off: Twitch streams will show ads.") : null,
             h("label", { class: "field" }, h("span", {}, "Proxies, one per line (empty: defaults)"), proxies),
             checkbox(

@@ -62,6 +62,16 @@ interface Current {
   quality: string | null;
   /** Twitch's pieces have titles ("live", or an ad's): the piece playing decides the ad cover. */
   fragTitles?: boolean;
+  /** Twitch: the stream's own playlist, to go back to after an ad break. */
+  mainUrl?: string;
+  /** Twitch: an ad-free copy (another kind of player's, lower quality) plays during the ad break. */
+  onBackup?: boolean;
+  backupLooking?: boolean;
+  /** When the last search for an ad-free copy found none (not asked again for a while). */
+  backupMissed?: number;
+  backupTimer?: number;
+  /** An ad-free copy search already under way (started when the stream was found). */
+  backupPrefetch?: { at: number; promise: Promise<string | null>; settled: boolean };
 }
 
 interface Resolved {
@@ -519,12 +529,20 @@ function playlistHasAds(details: unknown): boolean {
     if (cls === "twitch-stitched-ad" || String(range.id ?? "").startsWith("stitched-ad")) return true;
     if (Object.keys(range.attr ?? {}).some((k) => k.startsWith("X-TV-TWITCH-AD"))) return true;
   }
-  return (d.fragments ?? []).some((f) => typeof f.title === "string" && f.title.startsWith("Amazon"));
+  // a piece titled anything but "live" is an ad ("Amazon|…", "DCM|…", "InnovidAds…"); some copies carry
+  // the ad without the markers above
+  return (d.fragments ?? []).some((f) => typeof f.title === "string" && f.title.trim() !== "" && !/^live/i.test(f.title.trim()));
 }
 
 /** Black out and mute an ad that got through (no proxy left to switch to). */
 function setBlocking(on: boolean) {
-  if (!current || current.blocking === on) return;
+  if (current && current.blocking !== on) applyBlocking(on);
+  // look for an ad-free copy to play instead (after the cover is up)
+  if (on && current?.platform === "twitch" && !current.onBackup) void playBackup(current);
+}
+
+function applyBlocking(on: boolean) {
+  if (!current) return;
   current.blocking = on;
   host.classList.toggle("blocking", on);
   video.muted = on ? true : savedMuted;
@@ -538,6 +556,118 @@ function setBlocking(on: boolean) {
 }
 
 let savedMuted = false;
+
+/** The ad markers in a media playlist's text (as playlistHasAds, before hls.js reads it). */
+function textHasAds(text: string): boolean {
+  return /twitch-stitched-ad|X-TV-TWITCH-AD|"stitched-ad-|#EXTINF:[\d.]+,(?!live)[^\n]+/i.test(text);
+}
+
+const BACKUP_RETRY_MS = 5_000;
+
+/** During an ad break, play an ad-free copy of the stream (another kind of player's, in a lower
+ *  quality) instead of the black screen, and go back to the stream when the ad break is over.
+ *  When there's no ad-free copy the ad stays hidden and muted. */
+/** Look for an ad-free copy (started as soon as the stream is opened, so an ad break doesn't wait).
+ *  When every copy has the ad right now, the copies are watched (every 2 s, up to 3 minutes): each
+ *  copy's ad break can end before the stream's own, and the first that's ad-free is used. */
+function findBackup(session: Current): Promise<string | null> {
+  const entry: { at: number; promise: Promise<string | null>; settled: boolean } = {
+    at: Date.now(),
+    settled: false,
+    promise: Promise.resolve(null),
+  };
+  entry.promise = (async () => {
+    let found: { url: string | null; waiting: string[] };
+    try {
+      found = await invoke<{ url: string | null; waiting: string[] }>("twitch_backup", { channel: session.channel, proxies: ctx.settings().proxies ?? [] });
+    } catch (e) {
+      console.info("No ad-free copy:", String(e));
+      return null;
+    }
+    if (found.url) return found.url;
+    const until = Date.now() + 180_000;
+    while (Date.now() < until && current === session && session.backupPrefetch === entry) {
+      for (const u of found.waiting) {
+        try {
+          const text = await (await fetch(u, { cache: "no-store" })).text();
+          if (text.includes("#EXTINF") && !textHasAds(text)) return u;
+        } catch {
+          // try again
+        }
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    return null;
+  })().finally(() => {
+    entry.settled = true;
+  });
+  session.backupPrefetch = entry;
+  return entry.promise;
+}
+
+async function playBackup(session: Current, switching = false) {
+  if (session.onBackup || session.backupLooking || !session.mainUrl) return;
+  if (session.backupMissed && Date.now() - session.backupMissed < BACKUP_RETRY_MS) return;
+  session.backupLooking = true;
+  setNotice("Ad break: looking for an ad-free copy…");
+  let url: string | null = null;
+  try {
+    // a search still under way, or one from the last 20 s, is used, else a new one
+    const pre = session.backupPrefetch;
+    url = pre && (!pre.settled || Date.now() - pre.at < 20_000) ? await pre.promise : await findBackup(session);
+    session.backupPrefetch = undefined;
+    if (!url) {
+      session.backupMissed = Date.now();
+      if (current === session && session.blocking) setNotice("Ad break: hidden until the stream is back");
+    }
+  } finally {
+    session.backupLooking = false;
+  }
+  if (!url && switching && current === session) {
+    // the copy got the ad and there's no other: the stream's own playlist, hidden until it's back
+    play(session.mainUrl);
+    return;
+  }
+  // gone, or the ad break ended meanwhile
+  if (!url || current !== session || !session.blocking) return;
+  startBackup(session, url);
+}
+
+/** Play the ad-free copy until the stream's own playlist is ad-free again. */
+function startBackup(session: Current, url: string) {
+  session.onBackup = true;
+  const mainUrl = session.mainUrl;
+  setBlocking(false);
+  session.status = status("warn", "Ad break skipped", "Playing an ad-free copy (lower quality) until the stream is back");
+  renderBar();
+  play(url);
+  setNotice("Ad break: playing an ad-free copy (lower quality)");
+  window.clearInterval(session.backupTimer);
+  let cleanChecks = 0;
+  session.backupTimer = window.setInterval(async () => {
+    if (current !== session || !session.onBackup) {
+      window.clearInterval(session.backupTimer);
+      return;
+    }
+    try {
+      const text = await (await fetch(mainUrl!, { cache: "no-store" })).text();
+      if (!text.includes("#EXTINF") || textHasAds(text)) {
+        cleanChecks = 0;
+        return;
+      }
+    } catch {
+      return;
+    }
+    // ad-free twice in a row (8 s) before going back, so a gap between ads doesn't count
+    if (++cleanChecks < 2) return;
+    // the ad break is over: back to the stream
+    window.clearInterval(session.backupTimer);
+    session.onBackup = false;
+    session.status = status("ok", "Ad-free stream", "Back from the ad break", null);
+    renderBar();
+    play(mainUrl!);
+  }, 4000);
+}
 
 /** Ask Streamlink for the stream's ad-free address (with the proxy for this attempt) and play it. */
 async function resolve() {
@@ -569,6 +699,9 @@ async function resolve() {
     }
     return;
   }
+  // opening a Twitch stream: the ad-free copy is looked for at the same time, in case the stream
+  // starts with an ad (it's ready then, with no extra wait)
+  if (session.platform === "twitch" && !session.mainUrl && !session.backupPrefetch) void findBackup(session);
   try {
     const settings = ctx.settings();
     const r = await invoke<Resolved>("resolve_stream", {
@@ -581,6 +714,9 @@ async function resolve() {
     if (current !== session) return;
     session.attempt = r.index;
     session.last = r.last;
+    session.mainUrl = r.url;
+    session.onBackup = false;
+    window.clearInterval(session.backupTimer);
     session.qualities = r.qualities;
     session.quality = r.qualities.find((q) => q.url === r.url)?.name ?? session.quality;
     session.status =
@@ -592,8 +728,24 @@ async function resolve() {
             ? status("warn", "Ad break hidden", "Twitch has ads on every server right now: hidden and muted until the stream is back", r.server)
             : status("ok", "Ad-free stream", r.server ? `via ${r.server}` : "", r.server);
     renderBar();
+    if (r.adBreak && session.platform === "twitch") {
+      // every server has the ad: straight to the ad-free copy (looked for since the stream was
+      // opened), without loading the ad first; the stream itself only if there's no copy soon
+      if (!session.backupPrefetch) void findBackup(session);
+      applyBlocking(true);
+      const pre = session.backupPrefetch!;
+      const url = await Promise.race([pre.promise, new Promise<null>((r) => setTimeout(() => r(null), 6000))]);
+      if (current !== session) return;
+      if (url) {
+        session.backupPrefetch = undefined;
+        startBackup(session, url);
+        return;
+      }
+      play(r.url);
+      setBlocking(true);
+      return;
+    }
     play(r.url);
-    if (r.adBreak && session.platform === "twitch") setBlocking(true);
   } catch (e) {
     if (current === session) close(String(e));
   } finally {
@@ -655,8 +807,25 @@ function play(url: string) {
   hls.on(Hls.Events.LEVEL_LOADED, (_event, data) => {
     if (current !== session || session.platform !== "twitch") return;
     const ads = playlistHasAds(data.details);
+    if (session.onBackup) {
+      // the ad-free copy got ads too: hide them (and look for another copy later)
+      if (ads) {
+        // look for another ad-free copy straight away, behind the cover; the stream's own
+        // playlist only comes back when none is left
+        session.onBackup = false;
+        window.clearInterval(session.backupTimer);
+        session.backupMissed = undefined;
+        session.backupPrefetch = undefined;
+        applyBlocking(true);
+        void playBackup(session, true);
+      }
+      return;
+    }
     if (ads && !session.last && !ctx.settings().direct) {
-      // switch proxies before the ad plays
+      // switch proxies before the ad plays (and look for the ad-free copy meanwhile, in case every
+      // server has the ad)
+      const pre = session.backupPrefetch;
+      if (!pre || (pre.settled && Date.now() - pre.at > 20_000)) void findBackup(session);
       session.attempt += 1;
       session.status = status("warn", "Switching proxy", "Ad detected, trying the next server");
       setBlocking(false);
@@ -670,7 +839,7 @@ function play(url: string) {
   // hidden exactly while an ad piece plays: Twitch titles its pieces "live", ads otherwise
   // ("Amazon|…"), so the stream shows the moment the ad break ends
   hls.on(Hls.Events.FRAG_CHANGED, (_event, data) => {
-    if (current !== session || session.platform !== "twitch" || !session.last) return;
+    if (current !== session || session.platform !== "twitch" || !session.last || session.onBackup) return;
     const title = (data.frag as { title?: string | null }).title ?? "";
     if (!title) return;
     session.fragTitles = true;
@@ -730,6 +899,7 @@ function close(error: string | null) {
   lastSave = 0;
   savePosition();
   const id = current.id;
+  window.clearInterval(current.backupTimer);
   destroyPlayer();
   if (fullscreen) void setFullscreen(false);
   host.classList.remove("blocking");
