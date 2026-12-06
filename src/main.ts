@@ -628,35 +628,6 @@ function searchForm(): HTMLElement {
   );
 }
 
-// ---- Twitch: watch as you ----
-
-let twitchWebSignedIn = false;
-void invoke<boolean>("twitch_web_signed_in").then((v) => {
-  twitchWebSignedIn = v;
-});
-
-async function twitchWebLogin() {
-  try {
-    await invoke("twitch_web_login");
-    state.message = "Sign in to Twitch in the window that opened. It closes by itself once you're signed in.";
-  } catch (e) {
-    state.error = String(e);
-  }
-  render();
-}
-
-async function twitchWebLogout() {
-  await invoke("twitch_web_logout").catch(() => {});
-  twitchWebSignedIn = false;
-  render();
-}
-
-void listen<boolean>("twitch-web-login-closed", (e) => {
-  twitchWebSignedIn = e.payload;
-  state.message = e.payload ? "Signed in: StreamHub now asks Twitch for streams as you." : "";
-  render();
-});
-
 // ---- YouTube ----
 
 let ytChecked = false;
@@ -1435,20 +1406,6 @@ function settingsView(): HTMLElement {
                 : "The ad blocking plugin wasn't found. StreamHub won't play Twitch streams while it's missing.",
             ),
             checkbox("Block ads", "Play Twitch streams through ad-free proxies. If an ad gets through, StreamHub switches to the next proxy.", "proxyEnabled"),
-            h("h3", {}, "Watch as you"),
-            h(
-              "div",
-              { class: "kick-account" },
-              twitchWebSignedIn
-                ? h("span", { class: "muted" }, "Signed in on Twitch's page: StreamHub asks for streams as you. ")
-                : h("button", { onclick: () => void twitchWebLogin() }, "Sign in on Twitch's page"),
-              twitchWebSignedIn ? h("button", { class: "link", onclick: () => void twitchWebLogout() }, "Sign out") : null,
-            ),
-            h(
-              "small",
-              { class: "muted" },
-              "StreamHub then also asks Twitch for the stream as you, like twitch.tv in your browser: Twitch may skip a channel's opening ad for you, and a subscription or Turbo has no ads. A stream with ads still isn't played (a proxy's is used, or the ad is hidden). Your sign-in is only sent to Twitch.",
-            ),
             !s.proxyEnabled ? h("p", { class: "warning" }, "Ad blocking is off: Twitch streams will show ads.") : null,
             h("label", { class: "field" }, h("span", {}, "Proxies, one per line (empty: defaults)"), proxies),
             checkbox(

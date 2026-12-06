@@ -28,8 +28,6 @@ pub enum Route {
     Playlist { base: String },
     /// Twitch itself (only for "Direct through my VPN").
     Direct,
-    /// Twitch directly, asked with your Twitch sign-in (Settings → Twitch).
-    Signed,
 }
 
 impl Route {
@@ -54,8 +52,7 @@ impl Route {
         match self {
             Route::Forward { host, port } => format!("{host}:{port}"),
             Route::Playlist { base } => base.trim_start_matches("https://").to_string(),
-            Route::Direct => "Twitch (your connection)".into(),
-            Route::Signed => "Twitch (as you)".into(),
+            Route::Direct => "Twitch".into(),
         }
     }
 }
@@ -407,10 +404,6 @@ async fn try_route(route: Route, channel: String, quality: String) -> Result<Rou
             token_and_master(&client(Some((host, *port)))?, &channel).await?
         }
         Route::Direct => token_and_master(&client(None)?, &channel).await?,
-        Route::Signed => {
-            let auth = crate::twitch_web::token().ok_or("not signed in")?;
-            token_and_master_signed(&client(None)?, &channel, "site", Some(&auth)).await?
-        }
         Route::Playlist { base } => playlist_server(base, &channel).await?,
     };
     let all = variants(&master, &master_url);
@@ -552,23 +545,12 @@ pub async fn twitch(
             .map(|s| s.to_string())
             .collect();
     }
-    let mut routes: Vec<(usize, Route)> = list
+    let routes: Vec<(usize, Route)> = list
         .iter()
         .enumerate()
         .skip(start)
         .filter_map(|(i, entry)| Route::parse(entry).map(|r| (i, r)))
         .collect();
-    // signed in on Twitch's page: Twitch as you too (it may skip the opening ad, or have none with a
-    // subscription or Turbo); used like a server, only when its stream has no ads
-    if start == 0 && crate::twitch_web::token().is_some() {
-        routes.insert(0, (0, Route::Signed));
-    }
-    // Twitch from your own connection, as StreamHub's device: after it has been shown the opening
-    // ad once (hidden and muted in StreamHub's player), Twitch leaves the ad out for a while, so
-    // this is often ad-free when every server has the ad. Only used without ads (or hidden).
-    if !direct {
-        routes.push((list.len(), Route::Direct));
-    }
     let count = routes.len();
     let mut results: Vec<Option<Result<RouteResult, String>>> = vec![None; count];
     let mut set = JoinSet::new();

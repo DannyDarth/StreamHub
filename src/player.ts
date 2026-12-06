@@ -575,7 +575,8 @@ async function playBackup(session: Current) {
     url = await invoke<string>("twitch_backup", { channel: session.channel, proxies: ctx.settings().proxies ?? [] });
   } catch (e) {
     session.backupMissed = Date.now();
-    if (current === session && session.blocking) setNotice(`Ad break: hidden until the stream is back. No ad-free copy: ${String(e)}`);
+    console.info("No ad-free copy:", String(e));
+    if (current === session && session.blocking) setNotice("Ad break: hidden until the stream is back");
   } finally {
     session.backupLooking = false;
   }
