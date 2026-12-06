@@ -42,7 +42,8 @@ const BACKUP: &str = r##"
   const query = `query PlaybackAccessToken_Template($login: String!, $playerType: String!, $platform: String!) { streamPlaybackAccessToken(channelName: $login, params: {platform: $platform, playerBackend: "mediaplayer", playerType: $playerType}) { value signature } }`;
   const isAd = (text) => /twitch-stitched-ad|X-TV-TWITCH-AD|"stitched-ad-/i.test(text) ||
     text.split("\n").some((l) => l.startsWith("#EXTINF") && /,\s*\S/.test(l) && !/,\s*live/i.test(l));
-  for (const [playerType, platform] of kinds) {
+  // every kind of player at once; the first in this order without the ad wins
+  const tries = kinds.map(async ([playerType, platform]) => {
     try {
       const r = await fetch("https://gql.twitch.tv/gql", {
         method: "POST",
@@ -50,7 +51,7 @@ const BACKUP: &str = r##"
         body: JSON.stringify({ query, variables: { login: channel, playerType, platform } }),
       });
       const t = (await r.json())?.data?.streamPlaybackAccessToken;
-      if (!t) { why.push(`${playerType}: no token`); continue; }
+      if (!t) return { why: `${playerType}: no token` };
       const u = new URL(`https://usher.ttvnw.net/api/channel/hls/${channel}.m3u8`);
       for (const [k, v] of [["sig", t.signature], ["token", t.value], ["allow_source", "true"], ["allow_audio_only", "true"],
         ["fast_bread", "true"], ["player_backend", "mediaplayer"], ["supported_codecs", "h264"], ["p", String(Math.floor(Math.random() * 999999))]]) {
@@ -64,15 +65,19 @@ const BACKUP: &str = r##"
         const m = /RESOLUTION=\d+x(\d+)/.exec(lines[i]);
         if (m && lines[i + 1]?.startsWith("http") && Number(m[1]) > bestHeight) { bestHeight = Number(m[1]); best = lines[i + 1]; }
       }
-      if (!best) { why.push(`${playerType}: no video`); continue; }
+      if (!best) return { why: `${playerType}: no video` };
       const media = await (await fetch(best)).text();
-      if (!media.includes("#EXTINF")) { why.push(`${playerType}: empty`); continue; }
-      if (isAd(media)) { why.push(`${playerType}: ads`); continue; }
-      result = { status: 200, url: best, kind: playerType };
-      break;
+      if (!media.includes("#EXTINF")) return { why: `${playerType}: empty` };
+      if (isAd(media)) return { why: `${playerType}: ads` };
+      return { url: best, kind: playerType };
     } catch (e) {
-      why.push(`${playerType}: ${String(e)}`);
+      return { why: `${playerType}: ${String(e)}` };
     }
+  });
+  for (const t of tries) {
+    const r = await t;
+    if (r.url) { result = { status: 200, url: r.url, kind: r.kind }; break; }
+    why.push(r.why);
   }
   if (!result) result = { status: 404, error: why.join("; ") };
   location.href = "https://__HOST__/r?id=__ID__&data=" + encodeURIComponent(JSON.stringify(result));
@@ -128,6 +133,11 @@ fn ensure_window(app: &AppHandle) -> Result<WebviewWindow, String> {
         })
         .build()
         .map_err(|e| e.to_string())
+}
+
+/// Load the hidden Twitch page at startup, so the first ad break doesn't wait for it.
+pub fn preload(app: &AppHandle) {
+    let _ = ensure_window(app);
 }
 
 /// An ad-free copy of a live stream (its media playlist address), from the hidden Twitch page.

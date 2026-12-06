@@ -70,6 +70,8 @@ interface Current {
   /** When the last search for an ad-free copy found none (not asked again for a while). */
   backupMissed?: number;
   backupTimer?: number;
+  /** An ad-free copy search already under way (started when the stream was found). */
+  backupPrefetch?: { at: number; promise: Promise<string | null> };
 }
 
 interface Resolved {
@@ -565,20 +567,40 @@ const BACKUP_RETRY_MS = 5_000;
 /** During an ad break, play an ad-free copy of the stream (another kind of player's, in a lower
  *  quality) instead of the black screen, and go back to the stream when the ad break is over.
  *  When there's no ad-free copy the ad stays hidden and muted. */
-async function playBackup(session: Current) {
+/** Look for an ad-free copy (started as soon as the stream is found, so an ad break doesn't wait). */
+function findBackup(session: Current): Promise<string | null> {
+  const p = invoke<string>("twitch_backup", { channel: session.channel, proxies: ctx.settings().proxies ?? [] }).catch(
+    (e) => {
+      console.info("No ad-free copy:", String(e));
+      return null;
+    },
+  );
+  session.backupPrefetch = { at: Date.now(), promise: p };
+  return p;
+}
+
+async function playBackup(session: Current, switching = false) {
   if (session.onBackup || session.backupLooking || !session.mainUrl) return;
   if (session.backupMissed && Date.now() - session.backupMissed < BACKUP_RETRY_MS) return;
   session.backupLooking = true;
   setNotice("Ad break: looking for an ad-free copy…");
   let url: string | null = null;
   try {
-    url = await invoke<string>("twitch_backup", { channel: session.channel, proxies: ctx.settings().proxies ?? [] });
-  } catch (e) {
-    session.backupMissed = Date.now();
-    console.info("No ad-free copy:", String(e));
-    if (current === session && session.blocking) setNotice("Ad break: hidden until the stream is back");
+    // a search started in the last 20 s (when the stream was found) is used, else a new one
+    const pre = session.backupPrefetch;
+    url = pre && Date.now() - pre.at < 20_000 ? await pre.promise : await findBackup(session);
+    session.backupPrefetch = undefined;
+    if (!url) {
+      session.backupMissed = Date.now();
+      if (current === session && session.blocking) setNotice("Ad break: hidden until the stream is back");
+    }
   } finally {
     session.backupLooking = false;
+  }
+  if (!url && switching && current === session) {
+    // the copy got the ad and there's no other: the stream's own playlist, hidden until it's back
+    play(session.mainUrl);
+    return;
   }
   // gone, or the ad break ended meanwhile
   if (!url || current !== session || !session.blocking) return;
@@ -590,6 +612,7 @@ async function playBackup(session: Current) {
   play(url);
   setNotice("Ad break: playing an ad-free copy (lower quality)");
   window.clearInterval(session.backupTimer);
+  let cleanChecks = 0;
   session.backupTimer = window.setInterval(async () => {
     if (current !== session || !session.onBackup) {
       window.clearInterval(session.backupTimer);
@@ -597,10 +620,15 @@ async function playBackup(session: Current) {
     }
     try {
       const text = await (await fetch(mainUrl!, { cache: "no-store" })).text();
-      if (!text.includes("#EXTINF") || textHasAds(text)) return;
+      if (!text.includes("#EXTINF") || textHasAds(text)) {
+        cleanChecks = 0;
+        return;
+      }
     } catch {
       return;
     }
+    // ad-free twice in a row (8 s) before going back, so a gap between ads doesn't count
+    if (++cleanChecks < 2) return;
     // the ad break is over: back to the stream
     window.clearInterval(session.backupTimer);
     session.onBackup = false;
@@ -666,6 +694,8 @@ async function resolve() {
             ? status("warn", "Ad break hidden", "Twitch has ads on every server right now: hidden and muted until the stream is back", r.server)
             : status("ok", "Ad-free stream", r.server ? `via ${r.server}` : "", r.server);
     renderBar();
+    // every server has the ad: the ad-free copy is looked for right away, while the stream loads
+    if (r.adBreak && session.platform === "twitch") void findBackup(session);
     play(r.url);
     if (r.adBreak && session.platform === "twitch") setBlocking(true);
   } catch (e) {
@@ -732,11 +762,14 @@ function play(url: string) {
     if (session.onBackup) {
       // the ad-free copy got ads too: hide them (and look for another copy later)
       if (ads) {
+        // look for another ad-free copy straight away, behind the cover; the stream's own
+        // playlist only comes back when none is left
         session.onBackup = false;
         window.clearInterval(session.backupTimer);
-        session.backupMissed = Date.now();
-        setBlocking(true);
-        play(session.mainUrl!);
+        session.backupMissed = undefined;
+        session.backupPrefetch = undefined;
+        applyBlocking(true);
+        void playBackup(session, true);
       }
       return;
     }
