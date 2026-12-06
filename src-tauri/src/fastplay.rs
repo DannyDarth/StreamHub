@@ -167,6 +167,20 @@ pub fn qualities(variants: &[Variant]) -> Vec<Quality> {
     out
 }
 
+/// Whether a media playlist has an ad now (or nothing to play).
+pub async fn media_has_ads(media: &str) -> Result<bool, String> {
+    let res = proxy_client()
+        .get(media)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("HTTP {}", res.status().as_u16()));
+    }
+    let text = res.text().await.map_err(|e| e.to_string())?;
+    Ok(!text.contains("#EXTINF") || has_ads(&text))
+}
+
 /// Fetch a master playlist (Kick) and pick the quality; returns (media address, qualities).
 pub async fn from_master(
     master_url: &str,

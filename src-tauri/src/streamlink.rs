@@ -603,6 +603,21 @@ fn first_url(lines: &[String]) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The stream asked for as you (signed in to Twitch in StreamHub), if it has no ad: the media
+/// playlist for the quality, and the qualities.
+async fn signed_stream(
+    app: &AppHandle,
+    channel: &str,
+    quality: &str,
+) -> Result<(String, Vec<crate::fastplay::Quality>), String> {
+    let master = crate::twitch_page::signed_master(app, channel).await?;
+    let (media, qualities) = crate::fastplay::from_master(&master, quality).await?;
+    if crate::fastplay::media_has_ads(&media).await? {
+        return Err("ads".into());
+    }
+    Ok((media, qualities))
+}
+
 /// An ad-free copy of a Twitch stream for an ad break (lower quality), for StreamHub's player.
 #[tauri::command]
 pub async fn twitch_backup(
@@ -672,15 +687,40 @@ pub async fn resolve_stream(
             Err(_) => {}
         },
         Platform::Twitch if settings.proxy_enabled && find_plugin(&app).is_some() => {
-            match crate::fastplay::twitch(
+            // signed in to Twitch in StreamHub: the stream as you, from the hidden Twitch page, at
+            // the same time (Twitch often leaves the opening ad out for a signed-in viewer)
+            let signed = {
+                let (app, channel, quality) =
+                    (app.clone(), channel.clone(), settings.quality.clone());
+                tauri::async_runtime::spawn(
+                    async move { signed_stream(&app, &channel, &quality).await },
+                )
+            };
+            let fast = crate::fastplay::twitch(
                 &channel,
                 &settings.quality,
                 &settings.proxies,
                 attempt,
                 settings.direct,
             )
-            .await
-            {
+            .await;
+            // a server's stream without the ad first; else yours, if it has no ad
+            if !matches!(&fast, Ok(f) if !f.ad_break) {
+                if let Ok(Ok(Ok((url, qualities)))) =
+                    tokio::time::timeout(std::time::Duration::from_secs(8), signed).await
+                {
+                    return Ok(ResolvedStream {
+                        url: crate::fastplay::proxied(&url),
+                        qualities,
+                        server: Some("Twitch (signed in)".into()),
+                        last: true,
+                        direct: false,
+                        index: attempt,
+                        ad_break: false,
+                    });
+                }
+            }
+            match fast {
                 Ok(found) => {
                     return Ok(ResolvedStream {
                         url: crate::fastplay::proxied(&found.url),
