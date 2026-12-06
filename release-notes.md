@@ -1,9 +1,11 @@
 # StreamHub Windows v2.7.4
 
-## Twitch: fewer black screens
-- During an ad break, StreamHub's player now plays an ad-free copy of the stream (Twitch's small autoplay player's, in a lower quality, the same trick Brave's blocker uses) instead of hiding the stream, and goes back to full quality as soon as the ad break is over. The copy is asked for from a hidden Twitch page, since Twitch no longer answers StreamHub's own requests for it. When no copy is ad-free, the ad is still hidden and muted: an ad never plays.
-- Ads Twitch sends without its usual ad markers (titled "DCM", "InnovidAds"…) are caught too.
-- Streams opened in your own player (Open in player): the ad-free proxies work again. Streamlink asked them at an old address that now errors, so no proxy worked.
+## Twitch: far fewer ad breaks
+- **Sign in to Twitch in StreamHub** (Settings → Twitch → Sign in on Twitch's page). StreamHub then also asks Twitch for the stream as you, from a hidden Twitch page, the way twitch.tv does in your browser. Twitch usually leaves the opening ad out for a signed-in viewer, so streams start at full quality straight away. Your sign-in stays in StreamHub's Twitch page and is only sent to Twitch.
+- **Ad-free copy during ad breaks:** when an ad still comes through, StreamHub's player plays a lower-quality ad-free copy of the stream instead of a black screen, and goes back to full quality as soon as the ad break is over. When there's no ad-free copy, the ad is hidden and muted: an ad never plays.
+- Streams start faster: a slow or dead proxy server no longer holds the stream up.
+- Ads Twitch sends without its usual ad markers ("DCM", "InnovidAds"…) are caught too.
+- Open in player (Streamlink): the ad-free proxies work again. Streamlink asked them at an old address that now errors.
 
 ## Install
 StreamHub updates itself: click **Restart to update** in the banner, or close StreamHub. If it doesn't install, run the installer below by hand; the update log is in `%TEMP%\StreamHub-update\update.log`.
