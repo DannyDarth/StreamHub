@@ -8,6 +8,7 @@ mod fastplay;
 mod kick;
 mod shorts_page;
 mod streamlink;
+mod twitch_page;
 mod twitch_web;
 mod updater;
 mod watch_page;
@@ -59,6 +60,7 @@ pub fn run() {
         .manage(streamlink::Streams::default())
         .manage(updater::Update::default())
         .manage(youtube::YoutubeFetcher::default())
+        .manage(twitch_page::TwitchFetcher::default())
         .manage(kick::KickFetcher::default())
         .invoke_handler(tauri::generate_handler![
             auth::twitch_login,

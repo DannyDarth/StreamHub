@@ -605,8 +605,20 @@ fn first_url(lines: &[String]) -> Option<String> {
 
 /// An ad-free copy of a Twitch stream for an ad break (lower quality), for StreamHub's player.
 #[tauri::command]
-pub async fn twitch_backup(channel: String, proxies: Vec<String>) -> Result<String, String> {
-    crate::fastplay::backup(&channel, &proxies).await
+pub async fn twitch_backup(
+    app: AppHandle,
+    channel: String,
+    proxies: Vec<String>,
+) -> Result<String, String> {
+    // from a hidden Twitch page first (Twitch answers StreamHub's own requests with nothing),
+    // then StreamHub's own requests
+    let page_error = match crate::twitch_page::backup(&app, &channel).await {
+        Ok(url) => return Ok(crate::fastplay::proxied(&url)),
+        Err(e) => e,
+    };
+    crate::fastplay::backup(&channel, &proxies)
+        .await
+        .map_err(|e| format!("Twitch page: {page_error}. StreamHub: {e}"))
 }
 
 /// Play in StreamHub: find the stream's (ad-free) playlist address with Streamlink, without
