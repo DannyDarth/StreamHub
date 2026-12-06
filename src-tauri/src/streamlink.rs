@@ -609,18 +609,21 @@ pub async fn twitch_backup(
     app: AppHandle,
     channel: String,
     proxies: Vec<String>,
-) -> Result<String, String> {
-    // from a hidden Twitch page first (Twitch answers StreamHub's own requests with nothing),
-    // then StreamHub's own requests
+) -> Result<serde_json::Value, String> {
+    // from a hidden Twitch page first (Twitch answers StreamHub's own requests with nothing): an
+    // ad-free copy, or the copies with the ad for the player to watch until one's ad ends
     let page_error = match crate::twitch_page::backup(&app, &channel).await {
-        Ok(url) => return Ok(crate::fastplay::proxied(&url)),
-        // Twitch answered the page: every copy has the ad right now (StreamHub's own requests get
-        // nothing from Twitch, so there's no use asking them)
-        Err(e) if e.contains(": ads") => return Err(e),
+        Ok(found) => {
+            return Ok(serde_json::json!({
+                "url": found.url.as_deref().map(crate::fastplay::proxied),
+                "waiting": found.waiting.iter().map(|u| crate::fastplay::proxied(u)).collect::<Vec<_>>(),
+            }))
+        }
         Err(e) => e,
     };
     crate::fastplay::backup(&channel, &proxies)
         .await
+        .map(|url| serde_json::json!({ "url": url, "waiting": [] }))
         .map_err(|e| format!("Twitch page: {page_error}. StreamHub: {e}"))
 }
 

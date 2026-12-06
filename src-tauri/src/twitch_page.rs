@@ -68,18 +68,21 @@ const BACKUP: &str = r##"
       if (!best) return { why: `${playerType}: no video` };
       const media = await (await fetch(best)).text();
       if (!media.includes("#EXTINF")) return { why: `${playerType}: empty` };
-      if (isAd(media)) return { why: `${playerType}: ads` };
+      // with the ad now: kept, since this copy's ad break may end before the stream's own
+      if (isAd(media)) return { why: `${playerType}: ads`, waiting: best };
       return { url: best, kind: playerType };
     } catch (e) {
       return { why: `${playerType}: ${String(e)}` };
     }
   });
+  const waiting = [];
   for (const t of tries) {
     const r = await t;
     if (r.url) { result = { status: 200, url: r.url, kind: r.kind }; break; }
     why.push(r.why);
+    if (r.waiting) waiting.push(r.waiting);
   }
-  if (!result) result = { status: 404, error: why.join("; ") };
+  if (!result) result = { status: 404, error: why.join("; "), waiting };
   location.href = "https://__HOST__/r?id=__ID__&data=" + encodeURIComponent(JSON.stringify(result));
 })();
 "##;
@@ -140,8 +143,15 @@ pub fn preload(app: &AppHandle) {
     let _ = ensure_window(app);
 }
 
+/// What the hidden page found: an ad-free copy, or the copies that have the ad now (each copy's ad
+/// break can end before the stream's own: the player watches them).
+pub struct Backup {
+    pub url: Option<String>,
+    pub waiting: Vec<String>,
+}
+
 /// An ad-free copy of a live stream (its media playlist address), from the hidden Twitch page.
-pub async fn backup(app: &AppHandle, channel: &str) -> Result<String, String> {
+pub async fn backup(app: &AppHandle, channel: &str) -> Result<Backup, String> {
     let channel = channel.to_ascii_lowercase();
     if channel.is_empty()
         || !channel
@@ -176,8 +186,22 @@ pub async fn backup(app: &AppHandle, channel: &str) -> Result<String, String> {
         }
     };
     let value: serde_json::Value = serde_json::from_str(&data).map_err(|e| e.to_string())?;
+    let waiting: Vec<String> = value["waiting"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|u| u.as_str())
+                .filter(|u| u.starts_with("https://") && u.contains(".ttvnw.net/"))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
     match value["url"].as_str() {
-        Some(url) if url.starts_with("https://") => Ok(url.to_string()),
+        Some(url) if url.starts_with("https://") => Ok(Backup {
+            url: Some(url.to_string()),
+            waiting,
+        }),
+        _ if !waiting.is_empty() => Ok(Backup { url: None, waiting }),
         _ => Err(value["error"]
             .as_str()
             .unwrap_or("no ad-free copy")

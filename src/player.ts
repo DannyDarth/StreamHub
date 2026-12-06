@@ -71,7 +71,7 @@ interface Current {
   backupMissed?: number;
   backupTimer?: number;
   /** An ad-free copy search already under way (started when the stream was found). */
-  backupPrefetch?: { at: number; promise: Promise<string | null> };
+  backupPrefetch?: { at: number; promise: Promise<string | null>; settled: boolean };
 }
 
 interface Resolved {
@@ -567,16 +567,42 @@ const BACKUP_RETRY_MS = 5_000;
 /** During an ad break, play an ad-free copy of the stream (another kind of player's, in a lower
  *  quality) instead of the black screen, and go back to the stream when the ad break is over.
  *  When there's no ad-free copy the ad stays hidden and muted. */
-/** Look for an ad-free copy (started as soon as the stream is found, so an ad break doesn't wait). */
+/** Look for an ad-free copy (started as soon as the stream is opened, so an ad break doesn't wait).
+ *  When every copy has the ad right now, the copies are watched (every 2 s, up to 3 minutes): each
+ *  copy's ad break can end before the stream's own, and the first that's ad-free is used. */
 function findBackup(session: Current): Promise<string | null> {
-  const p = invoke<string>("twitch_backup", { channel: session.channel, proxies: ctx.settings().proxies ?? [] }).catch(
-    (e) => {
+  const entry: { at: number; promise: Promise<string | null>; settled: boolean } = {
+    at: Date.now(),
+    settled: false,
+    promise: Promise.resolve(null),
+  };
+  entry.promise = (async () => {
+    let found: { url: string | null; waiting: string[] };
+    try {
+      found = await invoke<{ url: string | null; waiting: string[] }>("twitch_backup", { channel: session.channel, proxies: ctx.settings().proxies ?? [] });
+    } catch (e) {
       console.info("No ad-free copy:", String(e));
       return null;
-    },
-  );
-  session.backupPrefetch = { at: Date.now(), promise: p };
-  return p;
+    }
+    if (found.url) return found.url;
+    const until = Date.now() + 180_000;
+    while (Date.now() < until && current === session && session.backupPrefetch === entry) {
+      for (const u of found.waiting) {
+        try {
+          const text = await (await fetch(u, { cache: "no-store" })).text();
+          if (text.includes("#EXTINF") && !textHasAds(text)) return u;
+        } catch {
+          // try again
+        }
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    return null;
+  })().finally(() => {
+    entry.settled = true;
+  });
+  session.backupPrefetch = entry;
+  return entry.promise;
 }
 
 async function playBackup(session: Current, switching = false) {
@@ -586,9 +612,9 @@ async function playBackup(session: Current, switching = false) {
   setNotice("Ad break: looking for an ad-free copy…");
   let url: string | null = null;
   try {
-    // a search started in the last 20 s (when the stream was found) is used, else a new one
+    // a search still under way, or one from the last 20 s, is used, else a new one
     const pre = session.backupPrefetch;
-    url = pre && Date.now() - pre.at < 20_000 ? await pre.promise : await findBackup(session);
+    url = pre && (!pre.settled || Date.now() - pre.at < 20_000) ? await pre.promise : await findBackup(session);
     session.backupPrefetch = undefined;
     if (!url) {
       session.backupMissed = Date.now();
@@ -799,7 +825,7 @@ function play(url: string) {
       // switch proxies before the ad plays (and look for the ad-free copy meanwhile, in case every
       // server has the ad)
       const pre = session.backupPrefetch;
-      if (!pre || Date.now() - pre.at > 20_000) void findBackup(session);
+      if (!pre || (pre.settled && Date.now() - pre.at > 20_000)) void findBackup(session);
       session.attempt += 1;
       session.status = status("warn", "Switching proxy", "Ad detected, trying the next server");
       setBlocking(false);
