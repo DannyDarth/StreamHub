@@ -1631,7 +1631,15 @@ function withSubnav(site: Platform, page: HTMLElement): HTMLElement {
 let currentBody: HTMLElement | null = null;
 let currentView: View | null = null;
 
+let ytPageWarmed = false;
+
 function render() {
+  // YouTube's video page loads in the background once the YouTube tab is opened (not at startup,
+  // so it takes no memory when YouTube isn't used)
+  if (state.view === "youtube" && !ytPageWarmed) {
+    ytPageWarmed = true;
+    void invoke("yw_preload").catch(() => {});
+  }
   // don't rebuild a form while the user is typing in it
   const active = document.activeElement;
   const searchFocused = active instanceof HTMLInputElement && active.id === "search";

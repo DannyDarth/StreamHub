@@ -67,6 +67,7 @@ pub fn run() {
             streamlink::resolve_stream,
             streamlink::twitch_backup,
             twitch_page::twitch_page_login,
+            watch_page::yw_preload,
             twitch_page::twitch_page_logout,
             twitch_page::twitch_page_signed_in,
             streamlink::stop,
@@ -159,20 +160,11 @@ pub fn run() {
             let _ = app
                 .handle()
                 .run_on_main_thread(move || twitch_page::preload(&twitch_app));
-            // the Crunchyroll tab loads in the background, so it's ready when opened
-            let preload_app = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(8)).await;
-                let app = preload_app.clone();
-                let _ = preload_app.run_on_main_thread(move || crunchyroll::preload(&app));
-            });
             // Brave's ad-blocking engine gets its lists ready in the background
             let adblock_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(10)).await;
                 let _ = adblocker::youtube_rules(&adblock_app).await;
-                // then YouTube's video page, so the first video opens quickly
-                watch_page::preload(&adblock_app).await;
             });
             // Deno for yt-dlp's YouTube challenges is fetched in the background (first time ~40 MB)
             let deno_app = app.handle().clone();

@@ -15,6 +15,8 @@ use tauri_plugin_opener::OpenerExt;
 const LABEL: &str = "yt-shorts";
 
 /// Being made: a second call meanwhile only moves it (two pages would play over each other).
+static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static HIDES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static CREATING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const HOME: &str = "https://www.youtube.com/shorts";
 
@@ -300,6 +302,8 @@ pub async fn ys_show(
 ) -> Result<(), String> {
     let set = filters_js(&filters)?;
     let (width, height) = (width.max(1.0), height.max(1.0));
+    SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+    HIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     if let Some(page) = page(&app) {
         let _ = page.set_position(LogicalPosition::new(x, y));
         let _ = page.set_size(LogicalSize::new(width, height));
@@ -374,6 +378,21 @@ fn make(app: &AppHandle, x: f64, y: f64, width: f64, height: f64, set: &str) -> 
 /// Hide the Shorts page (another tab, or StreamHub's player opened): out of sight and paused.
 #[tauri::command]
 pub async fn ys_hide(app: AppHandle) -> Result<(), String> {
+    if SHOWN.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        // closed after a while hidden, to free its memory (it's made again when Shorts is opened)
+        let hide = HIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(5 * 60)).await;
+            if HIDES.load(std::sync::atomic::Ordering::SeqCst) == hide
+                && !SHOWN.load(std::sync::atomic::Ordering::SeqCst)
+            {
+                if let Some(page) = page(&app) {
+                    let _ = page.close();
+                }
+            }
+        });
+    }
     if let Some(page) = page(&app) {
         let _ = page.eval(
             "window.__shHidden = true; for (const v of document.querySelectorAll('video')) v.pause();",

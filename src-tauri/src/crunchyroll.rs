@@ -435,22 +435,6 @@ fn first_load_done(app: &AppHandle, id: u32) {
     });
 }
 
-/// Open the first Crunchyroll tab in the background a few seconds after StreamHub starts, so the
-/// Crunchyroll tab is ready when you open it (Crunchyroll's site is slow to load the first time).
-pub fn preload(app: &AppHandle) {
-    if !TABS.lock().unwrap().list.is_empty() {
-        return;
-    }
-    if let Ok(home) = HOME.parse() {
-        let shown = SHOWN.load(Ordering::SeqCst);
-        let _ = new_tab(app, home);
-        // preloading doesn't show it
-        SHOWN.store(shown, Ordering::SeqCst);
-        layout(app);
-        changed(app);
-    }
-}
-
 fn new_tab(app: &AppHandle, url: Url) -> Result<u32, String> {
     if TABS.lock().unwrap().list.len() >= MAX_TABS {
         return Err(format!(
