@@ -53,8 +53,26 @@ async function send(tabId, url) {
   const link = videoLink(url);
   if (!link || sent.has(tabId) || !(await autoOn())) return;
   sent.add(tabId);
+  // straight to StreamHub (no prompt), then the tab closes; the handover page if that fails
+  if (await toStreamHub(link)) {
+    chrome.tabs.remove(tabId).catch(() => {});
+    return;
+  }
   const page = chrome.runtime.getURL("open.html") + "#" + encodeURIComponent(link);
   chrome.tabs.update(tabId, { url: page });
+}
+
+/** Hand a link to StreamHub through its helper (registered by StreamHub; no browser prompt). */
+function toStreamHub(link) {
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendNativeMessage("com.streamhub.links", { url: link }, (reply) => {
+        resolve(!chrome.runtime.lastError && reply?.ok === true);
+      });
+    } catch {
+      resolve(false);
+    }
+  });
 }
 
 // tabs just opened without an opener, until their first page
@@ -95,6 +113,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 chrome.action.onClicked.addListener(async (tab) => {
   const link = videoLink(tab.url || "");
   if (!link) return;
+  if (await toStreamHub(link)) return;
   await chrome.tabs.update(tab.id, { url: "streamhub://open?url=" + encodeURIComponent(link) });
 });
 

@@ -11,8 +11,9 @@ Install (Chrome, Edge, Brave, Opera, Vivaldi):
 
 Keep this folder: the browser loads the extension from it.
 
-The first time a link comes through, the browser asks to open StreamHub: tick "Always allow"
-and choose Open. Click the extension's button on a YouTube video to send that video to StreamHub.
+Links go straight to StreamHub and the browser tab closes (StreamHub registers itself as the
+extension's helper when it starts). If that ever fails, a page asks the browser to open StreamHub
+instead: tick "Always allow" and choose Open. Click the extension's button on a YouTube video to send that video to StreamHub.
 Right-click the button to turn automatic sending off or on.
 
 Firefox only runs extensions that aren't from its store until it restarts, so this is for

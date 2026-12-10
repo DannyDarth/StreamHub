@@ -90,6 +90,95 @@ pub fn register_scheme() {
     }
 }
 
+/// The browser extension's ID (fixed by the key in its manifest).
+const EXTENSION_ID: &str = "bpnkckddlblgogfojnahoiphpooanoaj";
+const HOST_NAME: &str = "com.streamhub.links";
+
+/// Started by the browser as the extension's helper ("native messaging"): the browser passes the
+/// extension's address first. Read its one message ({"url": …}), start StreamHub with the link
+/// (a running StreamHub gets it from the second launch), answer {"ok": true} and exit. No browser
+/// prompt, unlike streamhub:// links.
+pub fn native_host() -> bool {
+    use std::io::{Read, Write};
+    let is_host = std::env::args()
+        .skip(1)
+        .any(|a| a.starts_with("chrome-extension://"));
+    if !is_host {
+        return false;
+    }
+    let mut ok = false;
+    let mut len = [0u8; 4];
+    let mut stdin = std::io::stdin();
+    if stdin.read_exact(&mut len).is_ok() {
+        let n = u32::from_ne_bytes(len) as usize;
+        if n > 0 && n < 64 * 1024 {
+            let mut body = vec![0u8; n];
+            if stdin.read_exact(&mut body).is_ok() {
+                let url = serde_json::from_slice::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|v| v["url"].as_str().and_then(link));
+                if let (Some(url), Ok(exe)) = (url, std::env::current_exe()) {
+                    // its own process, not tied to the browser's pipes
+                    ok = std::process::Command::new(exe)
+                        .arg(url)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                        .is_ok();
+                }
+            }
+        }
+    }
+    let reply = serde_json::json!({ "ok": ok }).to_string();
+    let mut out = std::io::stdout();
+    let _ = out.write_all(&(reply.len() as u32).to_ne_bytes());
+    let _ = out.write_all(reply.as_bytes());
+    let _ = out.flush();
+    true
+}
+
+/// Let the browsers start StreamHub as the extension's helper (Chrome, Brave, Edge), for this
+/// Windows user: a small file saying where StreamHub is, and a registry entry pointing to it.
+pub fn register_native_host(app: &AppHandle) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let Ok(dir) = app.path().app_local_data_dir() else {
+            return;
+        };
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join(format!("{HOST_NAME}.json"));
+        let manifest = serde_json::json!({
+            "name": HOST_NAME,
+            "description": "Opens YouTube links in StreamHub",
+            "path": exe.to_string_lossy(),
+            "type": "stdio",
+            "allowed_origins": [format!("chrome-extension://{EXTENSION_ID}/")],
+        });
+        if std::fs::write(&file, manifest.to_string()).is_err() {
+            return;
+        }
+        let file = file.to_string_lossy().to_string();
+        for browser in [
+            r"Software\Google\Chrome",
+            r"Software\BraveSoftware\Brave-Browser",
+            r"Software\Microsoft\Edge",
+        ] {
+            let key = format!(r"HKCU\{browser}\NativeMessagingHosts\{HOST_NAME}");
+            let mut command = std::process::Command::new("reg");
+            command.args(["add", &key, "/ve", "/t", "REG_SZ", "/d", &file, "/f"]);
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            let _ = command.output();
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
 /// The browser extension's files, written where the user can load them ("Load unpacked").
 const EXTENSION: [(&str, &str); 7] = [
     (

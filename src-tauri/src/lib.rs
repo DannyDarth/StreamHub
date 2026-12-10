@@ -42,6 +42,11 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
+/// Started by a browser as the extension's helper (see links.rs): hand the link to StreamHub.
+pub fn native_host() -> bool {
+    links::native_host()
+}
+
 pub fn run() {
     links::remember_launch_link();
     tauri::Builder::default()
@@ -126,6 +131,9 @@ pub fn run() {
         .setup(|app| {
             // streamhub:// links (the browser extension's) open StreamHub
             std::thread::spawn(links::register_scheme);
+            // and the browser extension can start StreamHub without a prompt
+            let host_app = app.handle().clone();
+            std::thread::spawn(move || links::register_native_host(&host_app));
             let show = MenuItem::with_id(app, "show", "Show StreamHub", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit StreamHub", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
