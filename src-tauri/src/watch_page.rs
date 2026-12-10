@@ -22,8 +22,9 @@ static LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 static PLACE: std::sync::Mutex<Option<(f64, f64, f64, f64)>> = std::sync::Mutex::new(None);
 /// Counts hides and shows: the page is closed (its memory freed) when it has stayed hidden.
 static HIDES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-/// How long a hidden YouTube page is kept (to reopen quickly) before it's closed.
-const KEEP_HIDDEN: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// A hidden YouTube page is closed (its memory freed) this soon after it's hidden; the short wait
+/// only skips closing it while StreamHub is switching between views.
+const KEEP_HIDDEN: std::time::Duration = std::time::Duration::from_secs(3);
 /// Whether the page was made with Brave's engine's rules (changing the setting makes it again).
 static MADE_WITH_BRAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
@@ -427,8 +428,8 @@ fn watch_video(app: AppHandle) {
 /// Hide the video page (Back, or another tab): out of sight and paused.
 #[tauri::command]
 pub async fn yw_hide(app: AppHandle) -> Result<(), String> {
-    let was_shown = PLACE.lock().unwrap().take().is_some();
-    if was_shown {
+    PLACE.lock().unwrap().take();
+    {
         // closed after a while hidden, to free its memory (it's made again when needed)
         let hide = HIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let app = app.clone();

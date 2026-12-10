@@ -1686,9 +1686,13 @@ function render() {
     twitchPageChecking = true;
     checkTwitchPage();
   }
+  // (each time the YouTube tab is opened; it's closed when you leave the tab)
   if (state.view === "youtube" && !ytPageWarmed) {
     ytPageWarmed = true;
     void invoke("yw_preload").catch(() => {});
+  } else if (state.view !== "youtube" && ytPageWarmed && !watchPage.isOpen()) {
+    ytPageWarmed = false;
+    void invoke("yw_hide").catch(() => {});
   }
   // don't rebuild a form while the user is typing in it
   const active = document.activeElement;

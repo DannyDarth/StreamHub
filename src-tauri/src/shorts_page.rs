@@ -383,7 +383,7 @@ pub async fn ys_hide(app: AppHandle) -> Result<(), String> {
         let hide = HIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(5 * 60)).await;
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             if HIDES.load(std::sync::atomic::Ordering::SeqCst) == hide
                 && !SHOWN.load(std::sync::atomic::Ordering::SeqCst)
             {
