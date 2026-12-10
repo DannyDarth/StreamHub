@@ -91,7 +91,11 @@ pub fn register_scheme() {
 }
 
 /// The browser extension's files, written where the user can load them ("Load unpacked").
-const EXTENSION: [(&str, &str); 6] = [
+const EXTENSION: [(&str, &str); 7] = [
+    (
+        "content.js",
+        include_str!("../../browser-extension/content.js"),
+    ),
     (
         "manifest.json",
         include_str!("../../browser-extension/manifest.json"),

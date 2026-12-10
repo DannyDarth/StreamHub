@@ -105,6 +105,10 @@ async function closing() {
   return got.closing || [];
 }
 chrome.runtime.onMessage.addListener((message, sender) => {
+  // YouTube's page says it was opened from outside the browser (see content.js)
+  if (message?.type === "outside-link" && sender.tab?.id !== undefined && sender.frameId === 0) {
+    void send(sender.tab.id, message.url);
+  }
   if (message?.type === "sent" && sender.tab?.id !== undefined) {
     const id = sender.tab.id;
     closing().then((ids) => chrome.storage.session.set({ closing: [...ids, id] }));
