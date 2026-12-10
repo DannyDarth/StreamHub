@@ -67,6 +67,7 @@ pub fn run() {
             streamlink::resolve_stream,
             streamlink::twitch_backup,
             twitch_page::twitch_page_login,
+            twitch_page::twitch_page_keep,
             watch_page::yw_preload,
             twitch_page::twitch_page_logout,
             twitch_page::twitch_page_signed_in,
@@ -155,11 +156,6 @@ pub fn run() {
             if let Err(e) = kick::ensure_window(app.handle()) {
                 eprintln!("Couldn't prepare Kick: {e}");
             }
-            // the hidden Twitch page (ad-free copies during ad breaks) loads now, so it's ready
-            let twitch_app = app.handle().clone();
-            let _ = app
-                .handle()
-                .run_on_main_thread(move || twitch_page::preload(&twitch_app));
             // Brave's ad-blocking engine gets its lists ready in the background
             let adblock_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {

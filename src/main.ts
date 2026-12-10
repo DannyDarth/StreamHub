@@ -631,13 +631,16 @@ function searchForm(): HTMLElement {
 // ---- Twitch: signed in on Twitch's page (fewer ad breaks) ----
 
 let twitchPageSignedIn: boolean | null = null;
+let twitchPageChecking = false;
 function checkTwitchPage() {
   void invoke<boolean>("twitch_page_signed_in")
     .then((v) => (twitchPageSignedIn = v))
     .catch(() => (twitchPageSignedIn = false))
-    .finally(() => render());
+    .finally(() => {
+      twitchPageChecking = false;
+      render();
+    });
 }
-checkTwitchPage();
 
 async function twitchPageLogin() {
   try {
@@ -1636,6 +1639,11 @@ let ytPageWarmed = false;
 function render() {
   // YouTube's video page loads in the background once the YouTube tab is opened (not at startup,
   // so it takes no memory when YouTube isn't used)
+  // whether you're signed in on Twitch's page: asked when Settings is opened (it loads the page)
+  if (state.view === "settings" && twitchPageSignedIn === null && !twitchPageChecking) {
+    twitchPageChecking = true;
+    checkTwitchPage();
+  }
   if (state.view === "youtube" && !ytPageWarmed) {
     ytPageWarmed = true;
     void invoke("yw_preload").catch(() => {});

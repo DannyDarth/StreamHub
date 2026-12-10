@@ -895,6 +895,7 @@ function playFile(url: string) {
 function close(error: string | null) {
   pausedByHiding = false;
   if (!current) return;
+  if (current.platform === "twitch") void invoke("twitch_page_keep", { on: false }).catch(() => {});
   // remember where you stopped
   lastSave = 0;
   savePosition();
@@ -1037,6 +1038,8 @@ let nextId = -1;
 /** Start playing a stream in StreamHub (replacing the one playing). Returns its id. */
 export function open(platform: Platform, channel: string, label = channel): number {
   if (current) close(null);
+  // a Twitch stream: StreamHub's hidden Twitch page stays loaded while it plays (ad breaks)
+  if (platform === "twitch") void invoke("twitch_page_keep", { on: true }).catch(() => {});
   const id = nextId--;
   current = {
     id,
