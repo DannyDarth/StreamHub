@@ -255,6 +255,13 @@ fn ensure_window(app: &AppHandle) -> Result<WebviewWindow, String> {
         .map_err(|e| e.to_string())
 }
 
+/// What the hidden page found: an ad-free copy, or the copies that have the ad now (each copy's ad
+/// break can end before the stream's own: the player watches them).
+pub struct Backup {
+    pub url: Option<String>,
+    pub waiting: Vec<String>,
+}
+
 /// Run one of the scripts above in the hidden Twitch page; its JSON answer.
 async fn run(app: &AppHandle, script: &str, channel: &str) -> Result<serde_json::Value, String> {
     LAST_USE.store(now(), Ordering::SeqCst);
