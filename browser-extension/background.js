@@ -44,14 +44,51 @@ chrome.contextMenus.onClicked.addListener((info) => {
   if (info.menuItemId === MENU_ID) chrome.storage.local.set({ [AUTO_KEY]: info.checked });
 });
 
-// A tab opened by another app has no opener tab and starts on the link itself. (A tab you open
-// from a page has an opener; a new tab you type in starts on the new-tab page.)
-chrome.tabs.onCreated.addListener(async (tab) => {
-  if (tab.openerTabId !== undefined) return;
-  const link = videoLink(tab.pendingUrl || tab.url || "");
-  if (!link || !(await autoOn())) return;
+// A tab opened by another app has no opener tab and goes straight to the link. (A tab you open
+// from a page has an opener; a link you type is "typed".) Browsers report it two ways: the new
+// tab already carries the link, or the tab is made first and then sent to it, so both are watched.
+const sent = new Set();
+
+async function send(tabId, url) {
+  const link = videoLink(url);
+  if (!link || sent.has(tabId) || !(await autoOn())) return;
+  sent.add(tabId);
   const page = chrome.runtime.getURL("open.html") + "#" + encodeURIComponent(link);
-  chrome.tabs.update(tab.id, { url: page });
+  chrome.tabs.update(tabId, { url: page });
+}
+
+// tabs just opened without an opener, until their first page
+const fresh = new Map();
+
+chrome.tabs.onCreated.addListener((tab) => {
+  if (tab.openerTabId !== undefined) return;
+  fresh.set(tab.id, Date.now());
+  if (tab.pendingUrl || tab.url) void send(tab.id, tab.pendingUrl || tab.url);
+});
+
+chrome.webNavigation.onCommitted.addListener(async (details) => {
+  if (details.frameId !== 0) return;
+  const born = fresh.get(details.tabId);
+  fresh.delete(details.tabId);
+  // opened from outside the browser: the browser marks it as a top-level navigation it didn't start
+  // from a page, or as a link in a tab with no opener
+  const firstPage = born !== undefined && Date.now() - born < 10_000;
+  const outside =
+    details.transitionType === "auto_toplevel" ||
+    (firstPage && details.transitionType === "link" && (details.transitionQualifiers || []).length === 0);
+  if (!outside) return;
+  try {
+    const tab = await chrome.tabs.get(details.tabId);
+    if (tab.openerTabId !== undefined) return;
+  } catch {
+    return;
+  }
+  void send(details.tabId, details.url);
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  sent.delete(tabId);
+  fresh.delete(tabId);
 });
 
 // The toolbar button: send this tab's video to StreamHub.
