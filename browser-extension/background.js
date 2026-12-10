@@ -55,11 +55,32 @@ async function send(tabId, url) {
   sent.add(tabId);
   // straight to StreamHub (no prompt), then the tab closes; the handover page if that fails
   if (await toStreamHub(link)) {
-    chrome.tabs.remove(tabId).catch(() => {});
+    // the browser was only started for this link (it opened its last session's tabs too): close
+    // it altogether, so those tabs come back next time you open it; otherwise just this tab
+    if (await startedForLink()) {
+      for (const w of await chrome.windows.getAll()) chrome.windows.remove(w.id).catch(() => {});
+    } else {
+      chrome.tabs.remove(tabId).catch(() => {});
+    }
     return;
   }
   const page = chrome.runtime.getURL("open.html") + "#" + encodeURIComponent(link);
   chrome.tabs.update(tabId, { url: page });
+}
+
+// when the browser started (the extension wakes with it)
+chrome.runtime.onStartup.addListener(() => {
+  chrome.storage.session.set({ startedAt: Date.now() });
+});
+
+/** The browser started in the last 20 s: it was started by the link from another app. */
+async function startedForLink() {
+  try {
+    const { startedAt } = await chrome.storage.session.get("startedAt");
+    return typeof startedAt === "number" && Date.now() - startedAt < 20_000;
+  } catch {
+    return false;
+  }
 }
 
 /** Hand a link to StreamHub through its helper (registered by StreamHub; no browser prompt). */
