@@ -9,6 +9,7 @@ mod kick;
 mod links;
 mod shorts_page;
 mod streamlink;
+mod twitch_page;
 mod updater;
 mod watch_page;
 mod youtube;
@@ -62,11 +63,18 @@ pub fn run() {
         .manage(streamlink::Streams::default())
         .manage(updater::Update::default())
         .manage(youtube::YoutubeFetcher::default())
+        .manage(twitch_page::TwitchFetcher::default())
         .manage(kick::KickFetcher::default())
         .invoke_handler(tauri::generate_handler![
             auth::twitch_login,
             streamlink::watch,
             streamlink::resolve_stream,
+            streamlink::twitch_backup,
+            twitch_page::twitch_page_login,
+            twitch_page::twitch_page_keep,
+            watch_page::yw_preload,
+            twitch_page::twitch_page_logout,
+            twitch_page::twitch_page_signed_in,
             streamlink::stop,
             streamlink::streamlink_info,
             badge::badge_hide,
@@ -156,20 +164,11 @@ pub fn run() {
             if let Err(e) = kick::ensure_window(app.handle()) {
                 eprintln!("Couldn't prepare Kick: {e}");
             }
-            // the Crunchyroll tab loads in the background, so it's ready when opened
-            let preload_app = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(8)).await;
-                let app = preload_app.clone();
-                let _ = preload_app.run_on_main_thread(move || crunchyroll::preload(&app));
-            });
             // Brave's ad-blocking engine gets its lists ready in the background
             let adblock_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(10)).await;
                 let _ = adblocker::youtube_rules(&adblock_app).await;
-                // then YouTube's video page, so the first video opens quickly
-                watch_page::preload(&adblock_app).await;
             });
             // Deno for yt-dlp's YouTube challenges is fetched in the background (first time ~40 MB)
             let deno_app = app.handle().clone();
