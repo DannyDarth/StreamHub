@@ -49,10 +49,32 @@ chrome.contextMenus.onClicked.addListener((info) => {
 // tab already carries the link, or the tab is made first and then sent to it, so both are watched.
 const sent = new Set();
 
+/** The video's ID in a YouTube link. */
+function videoId(link) {
+  try {
+    const u = new URL(link);
+    if (u.hostname.endsWith("youtu.be")) return u.pathname.slice(1, 12);
+    return u.searchParams.get("v") || (/^\/(?:shorts|live|embed)\/([\w-]{11})/.exec(u.pathname) || [])[1] || null;
+  } catch {
+    return null;
+  }
+}
+
 async function send(tabId, url) {
   const link = videoLink(url);
   if (!link || sent.has(tabId) || !(await autoOn())) return;
   sent.add(tabId);
+  // a video already sent in the last 12 hours stays in the browser: that's the browser reopening
+  // an old tab (your last session), not a new link
+  const id = videoId(link);
+  const { sentVideos = {} } = await chrome.storage.local.get("sentVideos");
+  const now = Date.now();
+  for (const [k, t] of Object.entries(sentVideos)) if (now - t > 12 * 3600_000) delete sentVideos[k];
+  if (id && sentVideos[id]) return;
+  if (id) {
+    sentVideos[id] = now;
+    await chrome.storage.local.set({ sentVideos });
+  }
   // straight to StreamHub (no prompt), then the tab closes; the handover page if that fails
   if (await toStreamHub(link)) {
     // the browser was only started for this link (it opened its last session's tabs too): close
