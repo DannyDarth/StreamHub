@@ -585,6 +585,8 @@ function findBackup(session: Current): Promise<string | null> {
       return null;
     }
     if (found.url) return found.url;
+    // every copy has the ad right now: the ad stays hidden while they're watched
+    if (current === session && session.blocking) setNotice("Ad break: hidden until the stream is back");
     const until = Date.now() + 180_000;
     while (Date.now() < until && current === session && session.backupPrefetch === entry) {
       for (const u of found.waiting) {

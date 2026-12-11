@@ -25,7 +25,7 @@ static LAST_USE: AtomicU64 = AtomicU64::new(0);
 static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// How long the page stays loaded unused (with no Twitch stream playing) before it's closed.
-const IDLE: u64 = 3 * 60;
+const IDLE: u64 = 15 * 60;
 
 fn now() -> u64 {
     STARTED
@@ -37,9 +37,18 @@ fn now() -> u64 {
 /// While a Twitch stream plays (`on`), the hidden Twitch page stays loaded; a few minutes after,
 /// it's closed (it runs part of Twitch's site, ~200 MB).
 #[tauri::command]
-pub fn twitch_page_keep(on: bool) {
+pub fn twitch_page_keep(app: AppHandle, on: bool) {
     KEEP.store(on, std::sync::atomic::Ordering::SeqCst);
     LAST_USE.store(now(), Ordering::SeqCst);
+    // a Twitch stream is opening: the page starts loading now, so it's ready for its ad breaks
+    if on {
+        let page_app = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if ensure_window(&page_app).is_ok() {
+                watch_idle(&page_app);
+            }
+        });
+    }
 }
 
 /// Close the page once it's been unused for a while (checked every minute while it's open).
@@ -269,7 +278,7 @@ async fn run(app: &AppHandle, script: &str, channel: &str) -> Result<serde_json:
     watch_idle(app);
     let fetcher = app.state::<TwitchFetcher>();
     let mut ready = fetcher.ready.subscribe();
-    tokio::time::timeout(Duration::from_secs(20), ready.wait_for(|r| *r))
+    tokio::time::timeout(Duration::from_secs(15), ready.wait_for(|r| *r))
         .await
         .map_err(|_| "Twitch's page didn't load in time".to_string())?
         .map_err(|e| e.to_string())?;
@@ -281,14 +290,23 @@ async fn run(app: &AppHandle, script: &str, channel: &str) -> Result<serde_json:
         .replace("__CHANNEL__", &serde_json::to_string(channel).unwrap())
         .replace("__HOST__", RESULT_HOST)
         .replace("__ID__", &id.to_string());
+    // a page that doesn't answer is closed, so the next try makes a fresh one
+    let reset = |app: &AppHandle| {
+        let _ = app.state::<TwitchFetcher>().ready.send_replace(false);
+        if let Some(window) = app.get_webview_window(LABEL) {
+            let _ = window.close();
+        }
+    };
     if let Err(e) = window.eval(&script) {
         fetcher.pending.lock().unwrap().remove(&id);
+        reset(app);
         return Err(e.to_string());
     }
-    let data = match tokio::time::timeout(Duration::from_secs(25), rx).await {
+    let data = match tokio::time::timeout(Duration::from_secs(20), rx).await {
         Ok(Ok(data)) => data,
         _ => {
             fetcher.pending.lock().unwrap().remove(&id);
+            reset(app);
             return Err("Twitch's page didn't answer in time".into());
         }
     };
