@@ -2,7 +2,7 @@
 
 **Twitch, Kick, YouTube and Crunchyroll in one Windows app, without the ads.**
 
-![StreamHub](docs/streamhub.png)
+![StreamHub](docs/streamhub.jpg)
 
 [**Download the latest release**](https://github.com/DannyDarth/StreamHub/releases/latest) · [StreamHub for iPhone](https://github.com/DannyDarth/StreamHub-iOS)
 
