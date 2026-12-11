@@ -25,6 +25,7 @@ import { checkForUpdate, type Update } from "./updates";
 import * as browse from "./browse";
 import * as player from "./player";
 import * as yt from "./youtube";
+import { videoFromLink } from "./links";
 import { CATEGORIES as SB_CATEGORIES } from "./sponsorblock";
 import type {
   AdblockStatus,
@@ -602,7 +603,7 @@ function searchForm(): HTMLElement {
   const input = h("input", {
     id: "search",
     type: "search",
-    placeholder: site === "kick" ? "Search Kick" : site === "youtube" ? "Search YouTube" : "Search Twitch",
+    placeholder: site === "kick" ? "Search Kick" : site === "youtube" ? "Search YouTube or paste a link" : "Search Twitch",
     spellcheck: "false",
     autocomplete: "off",
     oninput: (e) => (state.search = (e.target as HTMLInputElement).value),
@@ -616,6 +617,13 @@ function searchForm(): HTMLElement {
         e.preventDefault();
         const q = state.search.trim();
         if (!q) return;
+        // a pasted YouTube link plays the video
+        if (videoFromLink(q)) {
+          state.search = "";
+          (document.activeElement as HTMLElement | null)?.blur();
+          openYoutubeLink(q);
+          return;
+        }
         state.view = site;
         if (site === "youtube") yt.go({ kind: "search", q });
         else if (site === "kick") browse.go("kick", { kind: "search", q });
@@ -631,13 +639,16 @@ function searchForm(): HTMLElement {
 // ---- Twitch: signed in on Twitch's page (fewer ad breaks) ----
 
 let twitchPageSignedIn: boolean | null = null;
+let twitchPageChecking = false;
 function checkTwitchPage() {
   void invoke<boolean>("twitch_page_signed_in")
     .then((v) => (twitchPageSignedIn = v))
     .catch(() => (twitchPageSignedIn = false))
-    .finally(() => render());
+    .finally(() => {
+      twitchPageChecking = false;
+      render();
+    });
 }
-checkTwitchPage();
 
 async function twitchPageLogin() {
   try {
@@ -701,6 +712,29 @@ async function ytSignOut() {
   }
   state.ytAccount = null;
   yt.clearCache();
+  render();
+}
+
+/** A YouTube link from outside (the browser extension, a pasted link): play its video. */
+function openYoutubeLink(url: string) {
+  const id = videoFromLink(url);
+  if (!id) {
+    state.error = "That isn't a YouTube video link.";
+    render();
+    return;
+  }
+  state.view = "youtube";
+  watchYoutube({ id, title: "", channel: "", channelId: null, live: false, duration: "", published: "", views: "", avatar: null });
+  render();
+}
+
+async function installBrowserExtension() {
+  try {
+    const dir = await invoke<string>("install_browser_extension");
+    state.message = `The extension is in ${dir} (File Explorer opened it). In your browser, open chrome://extensions (Edge: edge://extensions), turn on Developer mode, click Load unpacked and choose that folder.`;
+  } catch (e) {
+    state.error = `Couldn't save the browser extension: ${String(e)}`;
+  }
   render();
 }
 
@@ -831,6 +865,17 @@ function ytSettings(): HTMLElement[] {
       "Block ads with Brave's engine",
       "On YouTube's video page: Brave's ad-blocking engine with uBlock Origin's lists. StreamHub's own ad removal (and muting and skipping any ad that shows) runs either way. Turn off to compare if videos open slowly.",
       "ytBraveAdblock",
+    ),
+    h("h3", {}, "Links from other apps"),
+    h(
+      "div",
+      { class: "kick-account" },
+      h("button", { onclick: () => void installBrowserExtension() }, "Get the browser extension"),
+    ),
+    h(
+      "small",
+      { class: "muted" },
+      "With StreamHub's browser extension, YouTube video links you open from Discord, email or messages play in StreamHub instead of your browser (Chrome, Edge, Brave). YouTube you browse in the browser is left alone. You can also paste a YouTube link into the search box.",
     ),
     h("h3", {}, "Filters"),
     checkbox(
@@ -1631,7 +1676,24 @@ function withSubnav(site: Platform, page: HTMLElement): HTMLElement {
 let currentBody: HTMLElement | null = null;
 let currentView: View | null = null;
 
+let ytPageWarmed = false;
+
 function render() {
+  // YouTube's video page loads in the background once the YouTube tab is opened (not at startup,
+  // so it takes no memory when YouTube isn't used)
+  // whether you're signed in on Twitch's page: asked when Settings is opened (it loads the page)
+  if (state.view === "settings" && twitchPageSignedIn === null && !twitchPageChecking) {
+    twitchPageChecking = true;
+    checkTwitchPage();
+  }
+  // (each time the YouTube tab is opened; it's closed when you leave the tab)
+  if (state.view === "youtube" && !ytPageWarmed) {
+    ytPageWarmed = true;
+    void invoke("yw_preload").catch(() => {});
+  } else if (state.view !== "youtube" && ytPageWarmed && !watchPage.isOpen()) {
+    ytPageWarmed = false;
+    void invoke("yw_hide").catch(() => {});
+  }
   // don't rebuild a form while the user is typing in it
   const active = document.activeElement;
   const searchFocused = active instanceof HTMLInputElement && active.id === "search";
@@ -1719,6 +1781,12 @@ void listen("youtube-login-closed", async () => {
   await checkYtAccount();
   if (!state.ytAccount) state.error = "Not signed in to YouTube. Sign in on Google's page, then close the window.";
   render();
+});
+
+// a YouTube link opened from another app (the browser extension, streamhub://)
+void listen<string>("open-link", (e) => openYoutubeLink(e.payload));
+void invoke<string | null>("take_launch_link").then((url) => {
+  if (url) openYoutubeLink(url);
 });
 
 void listen("kick-login-closed", async () => {

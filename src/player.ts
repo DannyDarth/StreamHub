@@ -585,6 +585,8 @@ function findBackup(session: Current): Promise<string | null> {
       return null;
     }
     if (found.url) return found.url;
+    // every copy has the ad right now: the ad stays hidden while they're watched
+    if (current === session && session.blocking) setNotice("Ad break: hidden until the stream is back");
     const until = Date.now() + 180_000;
     while (Date.now() < until && current === session && session.backupPrefetch === entry) {
       for (const u of found.waiting) {
@@ -895,6 +897,7 @@ function playFile(url: string) {
 function close(error: string | null) {
   pausedByHiding = false;
   if (!current) return;
+  if (current.platform === "twitch") void invoke("twitch_page_keep", { on: false }).catch(() => {});
   // remember where you stopped
   lastSave = 0;
   savePosition();
@@ -1037,6 +1040,8 @@ let nextId = -1;
 /** Start playing a stream in StreamHub (replacing the one playing). Returns its id. */
 export function open(platform: Platform, channel: string, label = channel): number {
   if (current) close(null);
+  // a Twitch stream: StreamHub's hidden Twitch page stays loaded while it plays (ad breaks)
+  if (platform === "twitch") void invoke("twitch_page_keep", { on: true }).catch(() => {});
   const id = nextId--;
   current = {
     id,

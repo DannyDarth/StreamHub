@@ -20,6 +20,11 @@ static CREATING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 static LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Where StreamHub wants the page (x, y, width, height), for when it has loaded.
 static PLACE: std::sync::Mutex<Option<(f64, f64, f64, f64)>> = std::sync::Mutex::new(None);
+/// Counts hides and shows: the page is closed (its memory freed) when it has stayed hidden.
+static HIDES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// A hidden YouTube page is closed (its memory freed) this soon after it's hidden; the short wait
+/// only skips closing it while StreamHub is switching between views.
+const KEEP_HIDDEN: std::time::Duration = std::time::Duration::from_secs(3);
 /// Whether the page was made with Brave's engine's rules (changing the setting makes it again).
 static MADE_WITH_BRAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
@@ -252,6 +257,7 @@ pub async fn yw_show(
         }
     }
     let (width, height) = (width.max(1.0), height.max(1.0));
+    HIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     *PLACE.lock().unwrap() = Some((x, y, width, height));
     if let Some(page) = app.get_webview(LABEL) {
         place(&page);
@@ -318,6 +324,14 @@ fn place(page: &tauri::Webview) {
 
 /// Get YouTube's page ready in the background (a few seconds after StreamHub starts), so the first
 /// video opens without loading all of YouTube first.
+/// The YouTube tab was opened: YouTube's video page loads in the background, so the first video
+/// opens quickly (not at startup, so it takes no memory when YouTube isn't used).
+#[tauri::command]
+pub async fn yw_preload(app: AppHandle) -> Result<(), String> {
+    preload(&app).await;
+    Ok(())
+}
+
 pub async fn preload(app: &AppHandle) {
     if app.get_webview(LABEL).is_some() || CREATING.swap(true, std::sync::atomic::Ordering::SeqCst)
     {
@@ -414,7 +428,23 @@ fn watch_video(app: AppHandle) {
 /// Hide the video page (Back, or another tab): out of sight and paused.
 #[tauri::command]
 pub async fn yw_hide(app: AppHandle) -> Result<(), String> {
-    *PLACE.lock().unwrap() = None;
+    PLACE.lock().unwrap().take();
+    {
+        // closed after a while hidden, to free its memory (it's made again when needed)
+        let hide = HIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(KEEP_HIDDEN).await;
+            if HIDES.load(std::sync::atomic::Ordering::SeqCst) == hide
+                && PLACE.lock().unwrap().is_none()
+            {
+                if let Some(page) = app.get_webview(LABEL) {
+                    let _ = page.close();
+                }
+                LOADED.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+    }
     if let Some(page) = app.get_webview(LABEL) {
         let _ = page.eval(
             "window.__shHidden = true; for (const v of document.querySelectorAll('video')) v.pause();",

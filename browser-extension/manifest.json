@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Open in StreamHub",
+  "version": "1.6.0",
+  "description": "YouTube links you open from other apps (Discord, email, messages) play in StreamHub.",
+  "permissions": [
+    "tabs",
+    "storage",
+    "contextMenus",
+    "webNavigation",
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Open this YouTube video in StreamHub"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://www.youtube.com/*",
+        "*://youtube.com/*",
+        "*://m.youtube.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvidgIntI6FrsZD/K6Smk9vAb65QjLkwYvV/ZQCCSKcwEcqdbZ/Is9brJbYz1IdHQB/q82je1xMnQUZtRPvYWIfoY7WflQC+a7FcEWqcyLwgzPEt8eVnemz3lUiBGfFiK3UO2XknLIstYTM4yWLHxt+CEcCEqGwJUiyjkF5beK91+oq3iWpGXZ67w46J14RvWQxTtbhRCs5P4uBIpT1EVFmIBuIRC9gsJDZwK+c/5tgrQwa4XY8JwSQBkEO7PFiIoO3lZ7PwD0wAWAr9FV8/jAesslz0Caxq4fOYCUXi2l/y8raJrHJbc/B1ztfoWMDwPe+/OWXJ5Dl36z5Y4xETX8wIDAQAB"
+}

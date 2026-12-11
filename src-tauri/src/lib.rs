@@ -6,6 +6,7 @@ mod chat;
 mod crunchyroll;
 mod fastplay;
 mod kick;
+mod links;
 mod shorts_page;
 mod streamlink;
 mod twitch_page;
@@ -41,12 +42,20 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
+/// Started by a browser as the extension's helper (see links.rs): hand the link to StreamHub.
+pub fn native_host() -> bool {
+    links::native_host()
+}
+
 pub fn run() {
+    links::remember_launch_link();
     tauri::Builder::default()
         // first: a second StreamHub stops here and the one already running comes forward (from
         // the tray too)
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             show_main(app);
+            // started with a YouTube link (streamhub://, from the browser extension): open it here
+            links::second_instance(app, args);
         }))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
@@ -67,6 +76,8 @@ pub fn run() {
             streamlink::resolve_stream,
             streamlink::twitch_backup,
             twitch_page::twitch_page_login,
+            twitch_page::twitch_page_keep,
+            watch_page::yw_preload,
             twitch_page::twitch_page_logout,
             twitch_page::twitch_page_signed_in,
             streamlink::stop,
@@ -94,6 +105,8 @@ pub fn run() {
             crunchyroll::cr_close_tab,
             crunchyroll::cr_episodes_in_window,
             open_release_page,
+            links::take_launch_link,
+            links::install_browser_extension,
             updater::update_supported,
             updater::download_update,
             updater::restart_to_update,
@@ -116,6 +129,11 @@ pub fn run() {
             ytdlp::yt_stream,
         ])
         .setup(|app| {
+            // streamhub:// links (the browser extension's) open StreamHub
+            std::thread::spawn(links::register_scheme);
+            // and the browser extension can start StreamHub without a prompt
+            let host_app = app.handle().clone();
+            std::thread::spawn(move || links::register_native_host(&host_app));
             let show = MenuItem::with_id(app, "show", "Show StreamHub", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit StreamHub", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
@@ -154,25 +172,11 @@ pub fn run() {
             if let Err(e) = kick::ensure_window(app.handle()) {
                 eprintln!("Couldn't prepare Kick: {e}");
             }
-            // the hidden Twitch page (ad-free copies during ad breaks) loads now, so it's ready
-            let twitch_app = app.handle().clone();
-            let _ = app
-                .handle()
-                .run_on_main_thread(move || twitch_page::preload(&twitch_app));
-            // the Crunchyroll tab loads in the background, so it's ready when opened
-            let preload_app = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(8)).await;
-                let app = preload_app.clone();
-                let _ = preload_app.run_on_main_thread(move || crunchyroll::preload(&app));
-            });
             // Brave's ad-blocking engine gets its lists ready in the background
             let adblock_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(10)).await;
                 let _ = adblocker::youtube_rules(&adblock_app).await;
-                // then YouTube's video page, so the first video opens quickly
-                watch_page::preload(&adblock_app).await;
             });
             // Deno for yt-dlp's YouTube challenges is fetched in the background (first time ~40 MB)
             let deno_app = app.handle().clone();

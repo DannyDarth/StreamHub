@@ -18,6 +18,63 @@ const PAGE: &str = "https://www.twitch.tv/turbo";
 const LOGIN: &str = "twitch-page-login";
 const RESULT_HOST: &str = "streamhub-twitch.invalid";
 
+/// A Twitch stream is playing in StreamHub (its ad breaks need the page).
+static KEEP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// When the page was last used (seconds since StreamHub started).
+static LAST_USE: AtomicU64 = AtomicU64::new(0);
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How long the page stays loaded unused (with no Twitch stream playing) before it's closed.
+const IDLE: u64 = 15 * 60;
+
+fn now() -> u64 {
+    STARTED
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs()
+}
+
+/// While a Twitch stream plays (`on`), the hidden Twitch page stays loaded; a few minutes after,
+/// it's closed (it runs part of Twitch's site, ~200 MB).
+#[tauri::command]
+pub async fn twitch_page_keep(app: AppHandle, on: bool) {
+    KEEP.store(on, std::sync::atomic::Ordering::SeqCst);
+    LAST_USE.store(now(), Ordering::SeqCst);
+    // a Twitch stream is opening: the page starts loading now, so it's ready for its ad breaks
+    // (made from a background task: making a window on the main thread, where this command runs,
+    // locks up on Windows)
+    if on {
+        tauri::async_runtime::spawn(async move {
+            if ensure_window(&app).is_ok() {
+                watch_idle(&app);
+            }
+        });
+    }
+}
+
+/// Close the page once it's been unused for a while (checked every minute while it's open).
+fn watch_idle(app: &AppHandle) {
+    if WATCHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let Some(window) = app.get_webview_window(LABEL) else {
+                break;
+            };
+            let idle = now().saturating_sub(LAST_USE.load(Ordering::SeqCst));
+            if !KEEP.load(std::sync::atomic::Ordering::SeqCst) && idle >= IDLE {
+                let _ = app.state::<TwitchFetcher>().ready.send_replace(false);
+                let _ = window.close();
+                break;
+            }
+        }
+        WATCHING.store(false, std::sync::atomic::Ordering::SeqCst);
+    });
+}
+
 pub struct TwitchFetcher {
     next_id: AtomicU64,
     ready: tokio::sync::watch::Sender<bool>,
@@ -208,11 +265,6 @@ fn ensure_window(app: &AppHandle) -> Result<WebviewWindow, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Load the hidden Twitch page at startup, so the first ad break doesn't wait for it.
-pub fn preload(app: &AppHandle) {
-    let _ = ensure_window(app);
-}
-
 /// What the hidden page found: an ad-free copy, or the copies that have the ad now (each copy's ad
 /// break can end before the stream's own: the player watches them).
 pub struct Backup {
@@ -222,10 +274,12 @@ pub struct Backup {
 
 /// Run one of the scripts above in the hidden Twitch page; its JSON answer.
 async fn run(app: &AppHandle, script: &str, channel: &str) -> Result<serde_json::Value, String> {
+    LAST_USE.store(now(), Ordering::SeqCst);
     let window = ensure_window(app)?;
+    watch_idle(app);
     let fetcher = app.state::<TwitchFetcher>();
     let mut ready = fetcher.ready.subscribe();
-    tokio::time::timeout(Duration::from_secs(20), ready.wait_for(|r| *r))
+    tokio::time::timeout(Duration::from_secs(15), ready.wait_for(|r| *r))
         .await
         .map_err(|_| "Twitch's page didn't load in time".to_string())?
         .map_err(|e| e.to_string())?;
@@ -237,14 +291,23 @@ async fn run(app: &AppHandle, script: &str, channel: &str) -> Result<serde_json:
         .replace("__CHANNEL__", &serde_json::to_string(channel).unwrap())
         .replace("__HOST__", RESULT_HOST)
         .replace("__ID__", &id.to_string());
+    // a page that doesn't answer is closed, so the next try makes a fresh one
+    let reset = |app: &AppHandle| {
+        let _ = app.state::<TwitchFetcher>().ready.send_replace(false);
+        if let Some(window) = app.get_webview_window(LABEL) {
+            let _ = window.close();
+        }
+    };
     if let Err(e) = window.eval(&script) {
         fetcher.pending.lock().unwrap().remove(&id);
+        reset(app);
         return Err(e.to_string());
     }
-    let data = match tokio::time::timeout(Duration::from_secs(25), rx).await {
+    let data = match tokio::time::timeout(Duration::from_secs(20), rx).await {
         Ok(Ok(data)) => data,
         _ => {
             fetcher.pending.lock().unwrap().remove(&id);
+            reset(app);
             return Err("Twitch's page didn't answer in time".into());
         }
     };
