@@ -10,6 +10,9 @@ StreamHub's one rule: **ads must not interrupt streams.** It never plays an ad o
 
 ## What it does
 
+### Home
+- Everything worth watching on one screen: pick up the stream or video you were watching, your Twitch and Kick follows that are live (together, most watched first), new videos from your YouTube subscriptions, and one-click shortcuts to what you watched recently.
+
 ### Twitch
 - **Ad-free streams.** Streams come through ad-free proxy servers, so most never show an ad.
 - **Opening ads skipped.** Sign in to Twitch in StreamHub (Settings → Twitch), and StreamHub also asks for the stream as you, the way twitch.tv does in your browser. Twitch usually leaves the opening ad out, so streams start straight away at full quality.
