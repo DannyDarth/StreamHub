@@ -674,3 +674,32 @@ body.player-full { overflow: hidden; }
 .yt-watch-slot { flex: 1; display: flex; align-items: center; justify-content: center; }
 .yt-watch-loading { color: #8a8aa0; font-size: 14px; }
 html.yt-watch-open, html.yt-watch-open body { overflow: hidden !important; }
+
+/* ---- Home tab ---- */
+.tab-home.active { background: #9147ff; color: #fff; }
+.home { display: flex; flex-direction: column; gap: 28px; }
+.home-top { display: flex; flex-wrap: wrap; gap: 18px; }
+.home-resume, .home-now {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px;
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
+}
+.home-resume { flex: 2 1 520px; justify-content: center; }
+.home-resume h1 { margin: 0; font-size: 26px; line-height: 1.2; }
+.home-kicker { color: #bf94ff; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.home-actions { display: flex; gap: 10px; margin-top: 8px; }
+.home-actions .primary { background: #9147ff; color: #fff; border: 0; border-radius: 8px; padding: 10px 22px; font-weight: 600; min-height: 44px; cursor: pointer; }
+.home-now { flex: 1 1 280px; gap: 10px; }
+.home-stat { display: flex; justify-content: space-between; gap: 12px; }
+.home-adblock { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+.home-adblock .dot { width: 8px; height: 8px; border-radius: 50%; background: #00c853; flex: none; }
+.home-adblock .dot.off { background: #ff9a3c; }
+.home-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.home-recent { display: flex; flex-wrap: wrap; gap: 10px; }
+.home-chip {
+  display: flex; align-items: center; gap: 10px; max-width: 320px; min-height: 44px; padding: 6px 16px 6px 6px;
+  border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: inherit; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.home-dot { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px; color: #0e0e10; flex: none; background: #bf94ff; }
+.home-chip.kick .home-dot { background: #53fc18; }
+.home-chip.youtube .home-dot { background: #ff6b6b; }

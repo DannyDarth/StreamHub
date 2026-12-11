@@ -439,6 +439,21 @@ function subs(ctx: YtCtx): HTMLElement {
   );
 }
 
+/** For the Home tab: the newest videos from your subscriptions (not live), and how many came out
+ *  today. Null when you're not signed in to YouTube. */
+export function newFromSubs(ctx: YtCtx, max: number): { row: HTMLElement; today: number } | null {
+  if (!ctx.account()) return null;
+  const entry = load(ctx, "subs", () => invoke<Feed>("yt_feed"));
+  if (entry.error === "not-signed-in") return null;
+  const videos = ytfilter.visible((entry.data as Feed | null)?.videos ?? [], ctx.render).filter((v) => !v.live);
+  const today = videos.filter((v) => ageSeconds(v.published) < 86_400).length;
+  const row =
+    videos.length > 0
+      ? grid(ctx, videos.slice(0, max))
+      : h("p", { class: "empty" }, entry.loading ? "Loading…" : "No new videos from your subscriptions.");
+  return { row, today };
+}
+
 /** Your YouTube watch history, grouped by the days YouTube gives (Today, Yesterday…). */
 function history(ctx: YtCtx): HTMLElement {
   if (!ctx.account()) {

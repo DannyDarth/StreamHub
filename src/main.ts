@@ -44,7 +44,7 @@ import type {
 const TOKEN_KEY = "streamhub.token";
 const REFRESH_MS = 60_000;
 
-type View = "twitch" | "kick" | "youtube" | "crunchyroll" | "settings";
+type View = "home" | "twitch" | "kick" | "youtube" | "crunchyroll" | "settings";
 
 interface Playing {
   platform: Platform;
@@ -60,7 +60,7 @@ const savedKick = loadKickSlugs();
 const state = {
   token: savedToken,
   user: null as TwitchUser | null,
-  view: (!savedToken && savedKick.length > 0 ? "kick" : "twitch") as View,
+  view: (savedToken || savedKick.length > 0 ? "home" : "twitch") as View,
   settings: loadSettings(),
   settingsTab: "general" as SettingsTab,
   streams: [] as LiveStream[],
@@ -403,8 +403,40 @@ function removeKick(slug: string) {
   render();
 }
 
+// ---- recently watched (the Home tab) ----
+
+interface Recent {
+  platform: Platform;
+  /** The channel (Twitch, Kick) or the video's ID (YouTube). */
+  id: string;
+  title: string;
+  at: number;
+}
+
+const RECENT_KEY = "streamhub.recent";
+
+function recents(): Recent[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function remember(platform: Platform, id: string, title: string) {
+  const list = recents().filter((r) => !(r.platform === platform && r.id.toLowerCase() === id.toLowerCase()));
+  list.unshift({ platform, id, title: title || id, at: Date.now() });
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 12)));
+  } catch {
+    // full: not remembered
+  }
+}
+
 async function watch(platform: Platform, channel: string, where: Settings["playIn"] = state.settings.playIn) {
   state.error = "";
+  remember(platform, channel, channel);
   try {
     const inApp = where === "app" && player.supported();
     if (inApp) {
@@ -740,6 +772,7 @@ async function installBrowserExtension() {
 
 function watchYoutube(v: yt.YtVideo, inPlayer = false) {
   state.error = "";
+  if (!inPlayer) remember("youtube", v.id, v.title);
   // YouTube's own video page (ads taken out), unless StreamHub's player is chosen
   if (state.settings.ytPlayOnPage && !inPlayer) {
     watchPage.open(v.id, v.title || "YouTube");
@@ -1016,7 +1049,7 @@ function header(): HTMLElement {
           state.view = view;
           // browsing: the stream keeps playing in the corner
           player.minimize();
-          if ((view === "youtube" || view === "settings") && !ytChecked) void checkYtAccount();
+          if ((view === "youtube" || view === "settings" || view === "home") && !ytChecked) void checkYtAccount();
           if (view === "settings") void loadInfo();
           render();
         },
@@ -1027,7 +1060,7 @@ function header(): HTMLElement {
     "header",
     {},
     h("div", { class: "brand" }, h("img", { class: "logo", src: "/icon.png", alt: "" }), "StreamHub"),
-    h("nav", {}, tab("twitch", "Twitch"), tab("kick", "Kick"), tab("youtube", "YouTube"), tab("crunchyroll", "Crunchyroll"), tab("settings", "Settings")),
+    h("nav", {}, tab("home", "Home"), tab("twitch", "Twitch"), tab("kick", "Kick"), tab("youtube", "YouTube"), tab("crunchyroll", "Crunchyroll"), tab("settings", "Settings")),
     h("div", { class: "spacer" }),
     state.view === "crunchyroll" ? null : searchForm(),
     state.user
@@ -1086,6 +1119,141 @@ function playingBar(): HTMLElement | null {
         ),
       ),
     ),
+  );
+}
+
+/** The Home tab: what's worth watching across every service, on one screen. */
+function homeView(): HTMLElement {
+  if (!ytChecked) void checkYtAccount();
+  const kickNow = kickLive();
+  const twitchNow = state.streams;
+  // your follows live now, Twitch and Kick together, most watched first
+  const live = [
+    ...twitchNow.map((st) => ({ viewers: st.viewer_count, card: browse.twitchStreamCard(ctx, st) })),
+    ...kickNow.map((k) => ({ viewers: k.viewers ?? 0, card: kickCard(k) })),
+  ]
+    .sort((a, b) => b.viewers - a.viewers)
+    .slice(0, 10);
+  const subs = yt.newFromSubs(ytCtx, 5);
+  const history = recents();
+
+  // pick up where you left off: the last thing you watched, if it can be watched now
+  const last = history[0];
+  const lastLive =
+    last && last.platform === "twitch"
+      ? twitchNow.find((st) => st.user_login.toLowerCase() === last.id.toLowerCase())
+      : undefined;
+  const lastKick = last && last.platform === "kick" ? kickNow.find((k) => k.slug === last.id.toLowerCase()) : undefined;
+  const resume = (() => {
+    if (!last) return null;
+    if (lastLive) return { what: `${lastLive.user_name} is still live`, meta: `${lastLive.game_name} · ${lastLive.viewer_count.toLocaleString()} watching`, go: () => void watch("twitch", lastLive.user_login) };
+    if (lastKick) return { what: `${lastKick.name} is still live`, meta: `${lastKick.category}${lastKick.viewers !== null ? ` · ${lastKick.viewers.toLocaleString()} watching` : ""}`, go: () => void watch("kick", lastKick.slug) };
+    if (last.platform === "youtube") {
+      const v = { id: last.id, title: last.title, channel: "", channelId: null, live: false, duration: "", published: "", views: "", avatar: null };
+      return { what: last.title, meta: "YouTube · carry on where you stopped", go: () => watchYoutube(v) };
+    }
+    return null;
+  })();
+  const ago = (t: number) => {
+    const m = Math.round((Date.now() - t) / 60_000);
+    return m < 60 ? `${Math.max(1, m)} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+  };
+
+  const stat = (label: string, value: string) =>
+    h("div", { class: "home-stat" }, h("span", { class: "muted" }, label), h("strong", {}, value));
+
+  return h(
+    "main",
+    { class: "home" },
+    h(
+      "section",
+      { class: "home-top" },
+      resume
+        ? h(
+            "div",
+            { class: "home-resume" },
+            h("div", { class: "home-kicker" }, "Pick up where you left off"),
+            h("h1", {}, resume.what),
+            h("div", { class: "muted" }, `${resume.meta} · watched ${ago(last!.at)}`),
+            h("div", { class: "home-actions" }, h("button", { class: "primary", onclick: resume.go }, "Watch")),
+          )
+        : h(
+            "div",
+            { class: "home-resume" },
+            h("div", { class: "home-kicker" }, "Welcome back"),
+            h("h1", {}, live.length ? "Your follows are live" : "Nothing playing yet"),
+            h("div", { class: "muted" }, "What you watch shows up here, so you can jump back in."),
+          ),
+      h(
+        "div",
+        { class: "home-now" },
+        h("strong", {}, "Right now"),
+        state.user ? stat("Twitch follows live", String(twitchNow.length)) : null,
+        state.kickFollowed.length || state.kickSlugs.length ? stat("Kick follows live", String(kickNow.length)) : null,
+        subs ? stat("New YouTube videos today", String(subs.today)) : null,
+        h(
+          "div",
+          { class: "home-adblock muted" },
+          h("span", { class: `dot ${state.settings.proxyEnabled ? "on" : "off"}` }),
+          state.settings.proxyEnabled ? "Twitch ad blocking on" : "Twitch ad blocking is off (Settings → Twitch)",
+        ),
+      ),
+    ),
+    h(
+      "section",
+      { class: "section" },
+      h("h2", {}, "Live now from your follows"),
+      live.length
+        ? h("div", { class: "grid" }, ...live.map((l) => l.card))
+        : h(
+            "p",
+            { class: "empty" },
+            state.loading || state.kickLoading
+              ? "Loading…"
+              : state.user || state.kickFollowed.length
+                ? "None of the channels you follow are live right now."
+                : "Sign in to Twitch or Kick to see the channels you follow here.",
+          ),
+    ),
+    subs
+      ? h(
+          "section",
+          { class: "section" },
+          h(
+            "div",
+            { class: "home-heading" },
+            h("h2", {}, "New from your YouTube subscriptions"),
+            h("button", { class: "link", onclick: () => { state.view = "youtube"; yt.go({ kind: "subs" }); render(); } }, "Open YouTube"),
+          ),
+          subs.row,
+        )
+      : null,
+    history.length > 1
+      ? h(
+          "section",
+          { class: "section" },
+          h("h2", {}, "Recently watched"),
+          h(
+            "div",
+            { class: "home-recent" },
+            ...history.slice(0, 10).map((r) =>
+              h(
+                "button",
+                {
+                  class: `home-chip ${r.platform}`,
+                  title: `${r.platform === "youtube" ? "YouTube" : r.platform === "kick" ? "Kick" : "Twitch"} · ${ago(r.at)}`,
+                  onclick: () =>
+                    r.platform === "youtube"
+                      ? watchYoutube({ id: r.id, title: r.title, channel: "", channelId: null, live: false, duration: "", published: "", views: "", avatar: null })
+                      : void watch(r.platform, r.id),
+                },
+                h("span", { class: "home-dot" }, (r.title[0] ?? "?").toUpperCase()),
+                r.title,
+              ),
+            ),
+          ),
+        )
+      : null,
   );
 }
 
@@ -1707,7 +1875,9 @@ function render() {
   const body =
     editing && currentBody
       ? currentBody
-      : state.view === "settings"
+      : state.view === "home"
+        ? homeView()
+        : state.view === "settings"
         ? settingsView()
         : state.view === "crunchyroll"
           ? crunchyrollView()
