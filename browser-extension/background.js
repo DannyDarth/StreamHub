@@ -58,6 +58,10 @@ async function send(tabId, url) {
     // the browser was only started for this link (it opened its last session's tabs too): close
     // it altogether, so those tabs come back next time you open it; otherwise just this tab
     if (await startedForLink()) {
+      // the link's tab goes first, so the browser doesn't save it with your tabs (it would open
+      // again, and go to StreamHub again, next time you start the browser)
+      await chrome.tabs.remove(tabId).catch(() => {});
+      await new Promise((r) => setTimeout(r, 300));
       for (const w of await chrome.windows.getAll()) chrome.windows.remove(w.id).catch(() => {});
     } else {
       chrome.tabs.remove(tabId).catch(() => {});
@@ -105,8 +109,15 @@ chrome.tabs.onCreated.addListener((tab) => {
   if (tab.pendingUrl || tab.url) void send(tab.id, tab.pendingUrl || tab.url);
 });
 
+// how each tab's page was opened: a tab the browser reopens (your last session, back/forward,
+// reload) is never sent to StreamHub
+const reopened = new Set();
+
 chrome.webNavigation.onCommitted.addListener(async (details) => {
   if (details.frameId !== 0) return;
+  const q = details.transitionQualifiers || [];
+  if (details.transitionType === "reload" || q.includes("forward_back")) reopened.add(details.tabId);
+  else reopened.delete(details.tabId);
   const born = fresh.get(details.tabId);
   fresh.delete(details.tabId);
   // opened from outside the browser: the browser marks it as a top-level navigation it didn't start
@@ -127,6 +138,7 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   sent.delete(tabId);
+  reopened.delete(tabId);
   fresh.delete(tabId);
 });
 
@@ -147,7 +159,11 @@ async function closing() {
 chrome.runtime.onMessage.addListener((message, sender) => {
   // YouTube's page says it was opened from outside the browser (see content.js)
   if (message?.type === "outside-link" && sender.tab?.id !== undefined && sender.frameId === 0) {
-    void send(sender.tab.id, message.url);
+    const tabId = sender.tab.id;
+    // after the browser has said how the page was opened
+    setTimeout(() => {
+      if (!reopened.has(tabId)) void send(tabId, message.url);
+    }, 150);
   }
   if (message?.type === "close-me" && sender.tab?.id !== undefined) {
     chrome.tabs.remove(sender.tab.id).catch(() => {});

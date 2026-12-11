@@ -3,6 +3,9 @@
 // YouTube you browse in the browser (reached from another page) is left alone.
 (() => {
   if (history.length > 1 || document.referrer) return;
+  // a page the browser reopened (your last session, back/forward, reload) stays
+  const nav = performance.getEntriesByType("navigation")[0];
+  if (nav && (nav.type === "reload" || nav.type === "back_forward")) return;
   if (sessionStorage.getItem("streamhub-stay") || location.hash.includes("streamhub-stay")) {
     sessionStorage.setItem("streamhub-stay", "1");
     return;
