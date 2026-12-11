@@ -37,15 +37,16 @@ fn now() -> u64 {
 /// While a Twitch stream plays (`on`), the hidden Twitch page stays loaded; a few minutes after,
 /// it's closed (it runs part of Twitch's site, ~200 MB).
 #[tauri::command]
-pub fn twitch_page_keep(app: AppHandle, on: bool) {
+pub async fn twitch_page_keep(app: AppHandle, on: bool) {
     KEEP.store(on, std::sync::atomic::Ordering::SeqCst);
     LAST_USE.store(now(), Ordering::SeqCst);
     // a Twitch stream is opening: the page starts loading now, so it's ready for its ad breaks
+    // (made from a background task: making a window on the main thread, where this command runs,
+    // locks up on Windows)
     if on {
-        let page_app = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if ensure_window(&page_app).is_ok() {
-                watch_idle(&page_app);
+        tauri::async_runtime::spawn(async move {
+            if ensure_window(&app).is_ok() {
+                watch_idle(&app);
             }
         });
     }
