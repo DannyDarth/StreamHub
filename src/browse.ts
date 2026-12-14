@@ -44,6 +44,8 @@ export interface Ctx {
   /** Browse pages' language filter ("" = all). */
   language(): string;
   watch(platform: Platform, channel: string): void;
+  /** The pointer rests on a Twitch channel (null: it left): its stream can be got ready. */
+  hover?(channel: string | null): void;
   openChat(platform: Platform, channel: string): void;
   chatEnabled(): boolean;
   kickSaved(slug: string): boolean;
@@ -169,7 +171,13 @@ function streamCard(opts: {
     { class: "card-wrap" },
     h(
       "button",
-      { class: "card", title: `Watch ${opts.name}`, onclick: () => ctx.watch(opts.platform, opts.channel) },
+      {
+        class: "card",
+        title: `Watch ${opts.name}`,
+        onclick: () => ctx.watch(opts.platform, opts.channel),
+        onmouseenter: opts.platform === "twitch" ? () => ctx.hover?.(opts.channel) : undefined,
+        onmouseleave: opts.platform === "twitch" ? () => ctx.hover?.(null) : undefined,
+      },
       h(
         "div",
         { class: "thumb" },

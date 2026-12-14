@@ -15,6 +15,7 @@ import {
   saveSettings,
 } from "./settings";
 import { AuthError, followedLive, validateToken } from "./twitch";
+import * as prefetch from "./prefetch";
 import { loadKickSlugs, parseKickInput, saveKickSlugs } from "./kick";
 import { h } from "./ui";
 import { getVersion } from "@tauri-apps/api/app";
@@ -152,6 +153,10 @@ async function refresh() {
     const streams = await followedLive(state.token, state.user);
     state.streams = streams;
     state.error = "";
+    // Settings → Twitch → "Get streams ready ahead of time": the hidden Twitch page, and the
+    // first few live channels you follow (while StreamHub is in front, so it isn't busy unseen)
+    prefetch.warmPage(state.settings);
+    if (document.hasFocus()) for (const s of streams.slice(0, 3)) prefetch.prefetch(state.settings, s.user_login);
     state.known = await notifyNew(
       streams.map((st) => ({ key: st.user_id, name: st.user_name, detail: st.title || st.game_name })),
       state.known,
@@ -538,6 +543,7 @@ const ctx: browse.Ctx = {
   token: () => state.token,
   language: () => state.settings.streamLanguage,
   watch: (platform, channel) => void watch(platform, channel),
+  hover: (channel) => prefetch.hover(state.settings, channel),
   openChat: (platform, channel) => void openChat(platform, channel),
   chatEnabled: () => state.settings.chatEnabled,
   kickSaved: (slug) => state.kickSlugs.includes(slug),
@@ -1669,6 +1675,11 @@ function settingsView(): HTMLElement {
               "small",
               { class: "muted" },
               "StreamHub then also asks Twitch for the stream as you, the way twitch.tv does in your browser. Twitch often leaves the opening ad out for a signed-in viewer, so streams start at full quality straight away. A stream with an ad is still never played. Your sign-in stays in StreamHub's Twitch page and is only sent to Twitch.",
+            ),
+            checkbox(
+              "Get streams ready ahead of time",
+              "When StreamHub opens, it loads its hidden Twitch page and finds the ad-free stream of the first live channels you follow (and of a channel you point at), so they start straight away. StreamHub's own player only. Uses a little more memory and data while StreamHub is open; the page closes again after 15 minutes unused.",
+              "twitchWarmUp",
             ),
             !s.proxyEnabled ? h("p", { class: "warning" }, "Ad blocking is off: Twitch streams will show ads.") : null,
             h("label", { class: "field" }, h("span", {}, "Proxies, one per line (empty: defaults)"), proxies),

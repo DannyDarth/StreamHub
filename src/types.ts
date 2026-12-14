@@ -74,6 +74,8 @@ export interface Settings {
   /** YouTube's pages: block ads with Brave's engine and uBlock Origin's lists (StreamHub's own
    * ad removal runs either way). */
   ytBraveAdblock: boolean;
+  /** Twitch: get the hidden Twitch page and likely streams ready ahead of time (in-app player). */
+  twitchWarmUp: boolean;
   /** YouTube: videos play on YouTube's own page (ads blocked) instead of StreamHub's player. */
   ytPlayOnPage: boolean;
   /** YouTube: English only (Home, Shorts, Subscriptions, search). */

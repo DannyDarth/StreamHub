@@ -52,6 +52,19 @@ pub async fn twitch_page_keep(app: AppHandle, on: bool) {
     }
 }
 
+/// Get the page ready before any stream is opened (Settings → Twitch → "Get streams ready ahead
+/// of time"): its browser check is the slowest part of asking Twitch as you or for an ad-free
+/// copy. It closes again after the usual idle time if no stream is opened.
+#[tauri::command]
+pub async fn twitch_page_warm(app: AppHandle) {
+    LAST_USE.store(now(), Ordering::SeqCst);
+    tauri::async_runtime::spawn(async move {
+        if ensure_window(&app).is_ok() {
+            watch_idle(&app);
+        }
+    });
+}
+
 /// Close the page once it's been unused for a while (checked every minute while it's open).
 fn watch_idle(app: &AppHandle) {
     if WATCHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
