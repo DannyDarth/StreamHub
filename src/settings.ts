@@ -41,6 +41,8 @@ export const DEFAULTS: Settings = {
   ytHiddenChannels: [],
   ytWarmUp: true,
   crPlayInWindow: false,
+  crWarmUp: true,
+  crCloseHidden: true,
 };
 
 /** Languages for the browse pages' filter. */

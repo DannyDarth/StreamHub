@@ -88,6 +88,80 @@ static SHOWN: AtomicBool = AtomicBool::new(false);
 /// works) instead of the tab.
 static EPISODES_IN_WINDOW: AtomicBool = AtomicBool::new(false);
 static FULLSCREEN: AtomicBool = AtomicBool::new(false);
+/// Settings → Crunchyroll → "Close Crunchyroll when you leave its tab": the tabs are closed (their
+/// memory freed) a little after another StreamHub tab is opened, and opened again where they were.
+static CLOSE_HIDDEN: AtomicBool = AtomicBool::new(true);
+const CLOSE_AFTER: Duration = Duration::from_secs(3);
+/// Counts hides and shows, so a close is only done if the tabs stayed hidden.
+static HIDES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The tabs' addresses (and which was in front) when they were closed, to open them again.
+static SAVED: Mutex<(Vec<String>, usize)> = Mutex::new((Vec::new(), 0));
+
+/// Close every tab, remembering where each was.
+async fn close_all(app: &AppHandle) {
+    let (ids, active) = {
+        let tabs = TABS.lock().unwrap();
+        (tabs.list.iter().map(|t| t.id).collect::<Vec<_>>(), tabs.active)
+    };
+    if ids.is_empty() {
+        return;
+    }
+    let urls: Vec<String> = ids
+        .iter()
+        .map(|id| {
+            app.get_webview(&label(*id))
+                .and_then(|p| p.url().ok())
+                .map(|u| {
+                    let mut u = u;
+                    u.set_fragment(None);
+                    u.to_string()
+                })
+                .unwrap_or_else(|| HOME.to_string())
+        })
+        .collect();
+    let front = active
+        .and_then(|a| ids.iter().position(|id| *id == a))
+        .unwrap_or(0);
+    *SAVED.lock().unwrap() = (urls, front);
+    for id in ids {
+        let _ = cr_close_tab(app.clone(), id).await;
+        LOADED.lock().unwrap().retain(|l| *l != id);
+    }
+}
+
+/// Open the tabs closed by close_all again (none: nothing). True if any was opened.
+fn reopen(app: &AppHandle) -> bool {
+    let (urls, front) = std::mem::take(&mut *SAVED.lock().unwrap());
+    let mut ids = Vec::new();
+    for url in &urls {
+        if let Ok(url) = url.parse::<Url>() {
+            if allowed_saved(&url) {
+                if let Ok(id) = new_tab(app, url) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+    if let Some(id) = ids.get(front).or(ids.last()) {
+        TABS.lock().unwrap().active = Some(*id);
+        layout(app);
+        changed(app);
+    }
+    !ids.is_empty()
+}
+
+fn allowed_saved(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url
+            .host_str()
+            .is_some_and(|h| h == "crunchyroll.com" || h.ends_with(".crunchyroll.com"))
+}
+
+/// Whether the tabs are closed when another StreamHub tab is opened.
+#[tauri::command]
+pub async fn cr_close_when_hidden(on: bool) {
+    CLOSE_HIDDEN.store(on, Ordering::SeqCst);
+}
 
 #[derive(Clone, Serialize)]
 pub struct TabsEvent {
@@ -492,13 +566,51 @@ fn new_tab(app: &AppHandle, url: Url) -> Result<u32, String> {
     Ok(id)
 }
 
+/// The tab opened ahead of time (pointer on the Crunchyroll tab), until the Crunchyroll tab is
+/// opened; closed a minute later if it isn't.
+static WARM: Mutex<Option<u32>> = Mutex::new(None);
+
+/// Open Crunchyroll's first tab out of sight, so the Crunchyroll tab shows it straight away
+/// (Settings → Crunchyroll → "Get Crunchyroll ready when you point at its tab").
+#[tauri::command]
+pub async fn cr_warm(app: AppHandle) -> Result<(), String> {
+    if SHOWN.load(Ordering::SeqCst) || !TABS.lock().unwrap().list.is_empty() {
+        return Ok(());
+    }
+    if !reopen(&app) {
+        new_tab(&app, HOME.parse().map_err(|e| format!("{e}"))?)?;
+    }
+    SHOWN.store(false, Ordering::SeqCst);
+    layout(&app);
+    let id = NEXT.load(Ordering::SeqCst);
+    *WARM.lock().unwrap() = Some(id);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let unused = {
+            let mut warm = WARM.lock().unwrap();
+            let unused = *warm == Some(id) && !SHOWN.load(Ordering::SeqCst);
+            if *warm == Some(id) {
+                *warm = None;
+            }
+            unused
+        };
+        if unused {
+            close_all(&app).await;
+        }
+    });
+    Ok(())
+}
+
 /// Show the Crunchyroll tabs (the first one is opened the first time).
 #[tauri::command]
 pub async fn cr_show(app: AppHandle) -> Result<TabsEvent, String> {
+    WARM.lock().unwrap().take();
+    HIDES.fetch_add(1, Ordering::SeqCst);
     SHOWN.store(true, Ordering::SeqCst);
-    if TABS.lock().unwrap().list.is_empty() {
+    if TABS.lock().unwrap().list.is_empty() && !reopen(&app) {
         new_tab(&app, HOME.parse().map_err(|e| format!("{e}"))?)?;
     }
+    SHOWN.store(true, Ordering::SeqCst);
     layout(&app);
     Ok(snapshot())
 }
@@ -509,6 +621,16 @@ pub async fn cr_hide(app: AppHandle) -> Result<(), String> {
     SHOWN.store(false, Ordering::SeqCst);
     set_fullscreen(&app, false);
     layout(&app);
+    if CLOSE_HIDDEN.load(Ordering::SeqCst) {
+        let hide = HIDES.fetch_add(1, Ordering::SeqCst) + 1;
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(CLOSE_AFTER).await;
+            if HIDES.load(Ordering::SeqCst) == hide && !SHOWN.load(Ordering::SeqCst) {
+                close_all(&app).await;
+            }
+        });
+    }
     Ok(())
 }
 
