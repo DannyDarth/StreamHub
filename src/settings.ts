@@ -42,6 +42,7 @@ export const DEFAULTS: Settings = {
   ytWarmUp: true,
   crPlayInWindow: false,
   crWarmUp: true,
+  crCloseHidden: true,
 };
 
 /** Languages for the browse pages' filter. */

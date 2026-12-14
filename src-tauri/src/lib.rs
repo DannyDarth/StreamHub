@@ -77,6 +77,7 @@ pub fn run() {
             streamlink::prefetch_stream,
             twitch_page::twitch_page_warm,
             crunchyroll::cr_warm,
+            crunchyroll::cr_close_when_hidden,
             streamlink::twitch_backup,
             twitch_page::twitch_page_login,
             twitch_page::twitch_page_keep,

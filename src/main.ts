@@ -502,6 +502,7 @@ function updateSettings(patch: Partial<Settings>) {
   if (patch.theme) applyTheme(state.settings.theme);
   if (patch.streamLanguage !== undefined) browse.clearCache();
   if (patch.crPlayInWindow !== undefined) void invoke("cr_episodes_in_window", { on: patch.crPlayInWindow });
+  if (patch.crCloseHidden !== undefined) void invoke("cr_close_when_hidden", { on: patch.crCloseHidden });
 }
 
 function select<K extends "theme" | "buffer" | "streamLanguage" | "chatProvider" | "playIn" | "audioLanguage" | "miniPlayer">(
@@ -580,6 +581,7 @@ function crCall(command: string, args: Record<string, unknown> = {}) {
 }
 
 void invoke("cr_episodes_in_window", { on: state.settings.crPlayInWindow ?? false }).catch(() => {});
+void invoke("cr_close_when_hidden", { on: state.settings.crCloseHidden !== false }).catch(() => {});
 void listen<string>("crunchyroll-error", ({ payload }) => crError(payload));
 
 // Esc in StreamHub's own page (focus left on the bar) leaves Crunchyroll's full screen too
@@ -1776,6 +1778,11 @@ function settingsView(): HTMLElement {
                         "Get Crunchyroll ready when you point at its tab",
                         "Rest the pointer on the Crunchyroll tab and crunchyroll.com starts loading out of sight, so it's there when you click. It's closed again after a minute if you don't open the tab.",
                         "crWarmUp",
+                      ),
+                      checkbox(
+                        "Close Crunchyroll when you leave its tab",
+                        "30 seconds after you switch to another StreamHub tab, Crunchyroll's tabs are closed to free their memory (an episode playing stops; Crunchyroll remembers where you were). Back on the Crunchyroll tab, they open again at the same pages. Off: they stay open and keep playing in the background.",
+                        "crCloseHidden",
                       ),
                     ]
                   : [
