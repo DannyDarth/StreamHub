@@ -86,6 +86,8 @@ export interface Settings {
   ytWarmUp: boolean;
   /** Crunchyroll: episodes play in a Crunchyroll window (Edge app mode) instead of the tab. */
   crPlayInWindow: boolean;
+  /** Crunchyroll: pointing at its tab opens crunchyroll.com out of sight, ready to show. */
+  crWarmUp: boolean;
 }
 
 export type ChatProvider = "panel" | "browser" | "chatterino";

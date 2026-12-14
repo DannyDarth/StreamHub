@@ -492,9 +492,42 @@ fn new_tab(app: &AppHandle, url: Url) -> Result<u32, String> {
     Ok(id)
 }
 
+/// The tab opened ahead of time (pointer on the Crunchyroll tab), until the Crunchyroll tab is
+/// opened; closed a minute later if it isn't.
+static WARM: Mutex<Option<u32>> = Mutex::new(None);
+
+/// Open Crunchyroll's first tab out of sight, so the Crunchyroll tab shows it straight away
+/// (Settings → Crunchyroll → "Get Crunchyroll ready when you point at its tab").
+#[tauri::command]
+pub async fn cr_warm(app: AppHandle) -> Result<(), String> {
+    if SHOWN.load(Ordering::SeqCst) || !TABS.lock().unwrap().list.is_empty() {
+        return Ok(());
+    }
+    let id = new_tab(&app, HOME.parse().map_err(|e| format!("{e}"))?)?;
+    SHOWN.store(false, Ordering::SeqCst);
+    layout(&app);
+    *WARM.lock().unwrap() = Some(id);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let unused = {
+            let mut warm = WARM.lock().unwrap();
+            let unused = *warm == Some(id) && !SHOWN.load(Ordering::SeqCst);
+            if *warm == Some(id) {
+                *warm = None;
+            }
+            unused
+        };
+        if unused {
+            let _ = cr_close_tab(app, id).await;
+        }
+    });
+    Ok(())
+}
+
 /// Show the Crunchyroll tabs (the first one is opened the first time).
 #[tauri::command]
 pub async fn cr_show(app: AppHandle) -> Result<TabsEvent, String> {
+    WARM.lock().unwrap().take();
     SHOWN.store(true, Ordering::SeqCst);
     if TABS.lock().unwrap().list.is_empty() {
         new_tab(&app, HOME.parse().map_err(|e| format!("{e}"))?)?;
