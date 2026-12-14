@@ -1781,7 +1781,7 @@ function settingsView(): HTMLElement {
                       ),
                       checkbox(
                         "Close Crunchyroll when you leave its tab",
-                        "30 seconds after you switch to another StreamHub tab, Crunchyroll's tabs are closed to free their memory (an episode playing stops; Crunchyroll remembers where you were). Back on the Crunchyroll tab, they open again at the same pages. Off: they stay open and keep playing in the background.",
+                        "When you switch to another StreamHub tab, Crunchyroll's tabs are closed to free their memory (an episode playing stops; Crunchyroll remembers where you were). Back on the Crunchyroll tab, they open again at the same pages. Off: they stay open and keep playing in the background.",
                         "crCloseHidden",
                       ),
                     ]

@@ -91,7 +91,7 @@ static FULLSCREEN: AtomicBool = AtomicBool::new(false);
 /// Settings → Crunchyroll → "Close Crunchyroll when you leave its tab": the tabs are closed (their
 /// memory freed) a little after another StreamHub tab is opened, and opened again where they were.
 static CLOSE_HIDDEN: AtomicBool = AtomicBool::new(true);
-const CLOSE_AFTER: Duration = Duration::from_secs(30);
+const CLOSE_AFTER: Duration = Duration::from_secs(3);
 /// Counts hides and shows, so a close is only done if the tabs stayed hidden.
 static HIDES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The tabs' addresses (and which was in front) when they were closed, to open them again.
