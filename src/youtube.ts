@@ -47,6 +47,8 @@ export interface YtCtx {
   account(): YtAccount | null;
   signIn(): void;
   watch(video: YtVideo): void;
+  /** The pointer rests on a video (null: it left): it can be got ready. */
+  hover?(id: string | null): void;
   shorts(): HTMLElement;
   settings(): Settings;
   /** Hide a channel everywhere in YouTube (Settings → YouTube lists them). */
@@ -246,7 +248,13 @@ function videoCard(ctx: YtCtx, v: YtVideo): HTMLElement {
     hide,
     h(
       "button",
-      { class: "card", title: v.title, onclick: () => ctx.watch(v) },
+      {
+        class: "card",
+        title: v.title,
+        onclick: () => ctx.watch(v),
+        onmouseenter: () => ctx.hover?.(v.id),
+        onmouseleave: () => ctx.hover?.(null),
+      },
       h(
         "div",
         { class: "thumb" },

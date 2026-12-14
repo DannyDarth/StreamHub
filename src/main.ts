@@ -15,6 +15,7 @@ import {
   saveSettings,
 } from "./settings";
 import { AuthError, followedLive, validateToken } from "./twitch";
+import * as prefetch from "./prefetch";
 import { loadKickSlugs, parseKickInput, saveKickSlugs } from "./kick";
 import { h } from "./ui";
 import { getVersion } from "@tauri-apps/api/app";
@@ -27,6 +28,7 @@ import * as player from "./player";
 import * as yt from "./youtube";
 import { videoFromLink } from "./links";
 import { CATEGORIES as SB_CATEGORIES } from "./sponsorblock";
+import * as sponsorblock from "./sponsorblock";
 import type {
   AdblockStatus,
   EndedEvent,
@@ -152,6 +154,10 @@ async function refresh() {
     const streams = await followedLive(state.token, state.user);
     state.streams = streams;
     state.error = "";
+    // Settings → Twitch → "Get streams ready ahead of time": the hidden Twitch page, and the
+    // first few live channels you follow (while StreamHub is in front, so it isn't busy unseen)
+    prefetch.warmPage(state.settings);
+    if (document.hasFocus()) for (const s of streams.slice(0, 3)) prefetch.prefetch(state.settings, s.user_login);
     state.known = await notifyNew(
       streams.map((st) => ({ key: st.user_id, name: st.user_name, detail: st.title || st.game_name })),
       state.known,
@@ -538,6 +544,7 @@ const ctx: browse.Ctx = {
   token: () => state.token,
   language: () => state.settings.streamLanguage,
   watch: (platform, channel) => void watch(platform, channel),
+  hover: (channel) => prefetch.hover(state.settings, channel),
   openChat: (platform, channel) => void openChat(platform, channel),
   chatEnabled: () => state.settings.chatEnabled,
   kickSaved: (slug) => state.kickSlugs.includes(slug),
@@ -770,6 +777,37 @@ async function installBrowserExtension() {
   render();
 }
 
+// Settings → YouTube → "Get videos ready when you point at them": after a moment on a video, its
+// SponsorBlock segments are looked up (kept for next time) and, off the YouTube tab, YouTube's
+// video page loads in the background (closed again a minute later if no video is opened)
+let ytHoverTimer = 0;
+let ytWarmCloseTimer = 0;
+let ytWarmedByHover = false;
+
+function ytHover(id: string | null) {
+  window.clearTimeout(ytHoverTimer);
+  if (!id || state.settings.ytWarmUp === false) return;
+  ytHoverTimer = window.setTimeout(() => ytGetReady(id), 300);
+}
+
+function ytGetReady(id: string) {
+  void sponsorblock.segments(id, state.settings.sbActions).catch(() => {});
+  if (!state.settings.ytPlayOnPage || state.view === "youtube" || watchPage.isOpen()) return;
+  ytWarmedByHover = true;
+  void invoke("yw_preload").catch(() => {});
+  window.clearTimeout(ytWarmCloseTimer);
+  ytWarmCloseTimer = window.setTimeout(() => {
+    if (ytWarmedByHover && state.view !== "youtube" && !watchPage.isOpen()) void invoke("yw_hide").catch(() => {});
+    ytWarmedByHover = false;
+  }, 60_000);
+}
+
+/** Home's buttons: a YouTube video or a Twitch channel under the pointer gets ready. */
+function homeHover(platform: string, id: string | null) {
+  if (platform === "youtube") ytHover(id);
+  else if (platform === "twitch") prefetch.hover(state.settings, id);
+}
+
 function watchYoutube(v: yt.YtVideo, inPlayer = false) {
   state.error = "";
   if (!inPlayer) remember("youtube", v.id, v.title);
@@ -806,6 +844,7 @@ const ytCtx: yt.YtCtx = {
   account: () => state.ytAccount,
   signIn: () => void ytSignIn(),
   watch: (v) => watchYoutube(v),
+  hover: (id) => ytHover(id),
   shorts: () => shortsPage.view(),
   settings: () => state.settings,
   hideChannel: (id, name) => {
@@ -893,6 +932,11 @@ function ytSettings(): HTMLElement[] {
       "Play videos on YouTube's own page",
       "Videos open on YouTube's video page inside StreamHub: YouTube's player (every quality, captions, audio languages), its comments and next videos, and it remembers where you left off. Ads are blocked with Brave's engine and uBlock Origin's lists; SponsorBlock still skips. Off: StreamHub's own player (small player, comments panel).",
       "ytPlayOnPage",
+    ),
+    checkbox(
+      "Get videos ready when you point at them",
+      "Rest the pointer on a video for a moment and StreamHub looks up its SponsorBlock segments and, outside the YouTube tab, loads YouTube's video page in the background, so the video opens faster. The page closes again a minute later if you don't open a video.",
+      "ytWarmUp",
     ),
     checkbox(
       "Block ads with Brave's engine",
@@ -1175,7 +1219,20 @@ function homeView(): HTMLElement {
             h("div", { class: "home-kicker" }, "Pick up where you left off"),
             h("h1", {}, resume.what),
             h("div", { class: "muted" }, `${resume.meta} · watched ${ago(last!.at)}`),
-            h("div", { class: "home-actions" }, h("button", { class: "primary", onclick: resume.go }, "Watch")),
+            h(
+              "div",
+              { class: "home-actions" },
+              h(
+                "button",
+                {
+                  class: "primary",
+                  onclick: resume.go,
+                  onmouseenter: () => homeHover(last!.platform, lastLive ? lastLive.user_login : last!.id),
+                  onmouseleave: () => homeHover(last!.platform, null),
+                },
+                "Watch",
+              ),
+            ),
           )
         : h(
             "div",
@@ -1242,6 +1299,8 @@ function homeView(): HTMLElement {
                 {
                   class: `home-chip ${r.platform}`,
                   title: `${r.platform === "youtube" ? "YouTube" : r.platform === "kick" ? "Kick" : "Twitch"} · ${ago(r.at)}`,
+                  onmouseenter: () => homeHover(r.platform, r.id),
+                  onmouseleave: () => homeHover(r.platform, null),
                   onclick: () =>
                     r.platform === "youtube"
                       ? watchYoutube({ id: r.id, title: r.title, channel: "", channelId: null, live: false, duration: "", published: "", views: "", avatar: null })
@@ -1669,6 +1728,11 @@ function settingsView(): HTMLElement {
               "small",
               { class: "muted" },
               "StreamHub then also asks Twitch for the stream as you, the way twitch.tv does in your browser. Twitch often leaves the opening ad out for a signed-in viewer, so streams start at full quality straight away. A stream with an ad is still never played. Your sign-in stays in StreamHub's Twitch page and is only sent to Twitch.",
+            ),
+            checkbox(
+              "Get streams ready ahead of time",
+              "When StreamHub opens, it loads its hidden Twitch page and finds the ad-free stream of the first live channels you follow (and of a channel you point at), so they start straight away. StreamHub's own player only. Uses a little more memory and data while StreamHub is open; the page closes again after 15 minutes unused.",
+              "twitchWarmUp",
             ),
             !s.proxyEnabled ? h("p", { class: "warning" }, "Ad blocking is off: Twitch streams will show ads.") : null,
             h("label", { class: "field" }, h("span", {}, "Proxies, one per line (empty: defaults)"), proxies),

@@ -74,6 +74,8 @@ pub fn run() {
             auth::twitch_login,
             streamlink::watch,
             streamlink::resolve_stream,
+            streamlink::prefetch_stream,
+            twitch_page::twitch_page_warm,
             streamlink::twitch_backup,
             twitch_page::twitch_page_login,
             twitch_page::twitch_page_keep,

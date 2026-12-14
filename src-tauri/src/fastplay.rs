@@ -525,7 +525,7 @@ pub async fn backup(channel: &str, proxies: &[String]) -> Result<String, String>
     Err(why.join("; "))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Found {
     pub url: String,

@@ -642,6 +642,92 @@ pub async fn twitch_backup(
         .map_err(|e| format!("Twitch page: {page_error}. StreamHub: {e}"))
 }
 
+// ---- streams got ready ahead of time ----
+//
+// Settings → Twitch → "Get streams ready ahead of time": the ad-free stream of a channel you're
+// likely to open (the first live ones you follow, or one the pointer rests on) is looked for
+// beforehand, so opening it only checks it still has no ad (a fraction of a second).
+
+/// How long a stream got ready ahead of time is used for.
+const PREFETCH_FOR: std::time::Duration = std::time::Duration::from_secs(90);
+
+#[derive(Default)]
+struct Prefetched {
+    ready: HashMap<String, (std::time::Instant, crate::fastplay::Found)>,
+    busy: std::collections::HashSet<String>,
+}
+
+static PREFETCHED: std::sync::LazyLock<Mutex<Prefetched>> =
+    std::sync::LazyLock::new(|| Mutex::new(Prefetched::default()));
+/// At most two looked for at once (they each ask every server).
+static PREFETCH_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+fn prefetch_key(channel: &str, settings: &WatchSettings) -> String {
+    format!("{channel}|{}|{}", settings.quality, settings.proxies.join(","))
+}
+
+/// Find a channel's ad-free stream now, for when it's opened in the next minute or so.
+#[tauri::command]
+pub async fn prefetch_stream(app: AppHandle, channel: String, settings: WatchSettings) {
+    let channel = channel.to_ascii_lowercase();
+    if !valid_channel(&channel)
+        || !valid_quality(&settings.quality)
+        || !settings.proxy_enabled
+        || find_plugin(&app).is_none()
+    {
+        return;
+    }
+    let key = prefetch_key(&channel, &settings);
+    {
+        let mut p = PREFETCHED.lock().unwrap();
+        let fresh = p
+            .ready
+            .get(&key)
+            .is_some_and(|(at, _)| at.elapsed() < PREFETCH_FOR / 2);
+        if fresh || !p.busy.insert(key.clone()) {
+            return;
+        }
+    }
+    let found = match PREFETCH_SLOTS.acquire().await {
+        Ok(_slot) => {
+            crate::fastplay::twitch(&channel, &settings.quality, &settings.proxies, 0, false).await
+        }
+        Err(_) => Err("closed".into()),
+    };
+    let mut p = PREFETCHED.lock().unwrap();
+    p.busy.remove(&key);
+    match found {
+        // only a stream without the ad is kept
+        Ok(found) if !found.ad_break && !found.direct => {
+            p.ready.insert(key, (std::time::Instant::now(), found));
+        }
+        _ => {
+            p.ready.remove(&key);
+        }
+    }
+    p.ready.retain(|_, (at, _)| at.elapsed() < PREFETCH_FOR);
+}
+
+/// The stream got ready ahead of time for this channel, if it's recent and still has no ad.
+async fn take_prefetched(channel: &str, settings: &WatchSettings) -> Option<crate::fastplay::Found> {
+    let found = {
+        let mut p = PREFETCHED.lock().unwrap();
+        match p.ready.remove(&prefetch_key(channel, settings)) {
+            Some((at, found)) if at.elapsed() < PREFETCH_FOR => found,
+            _ => return None,
+        }
+    };
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        crate::fastplay::media_has_ads(&found.url),
+    )
+    .await
+    {
+        Ok(Ok(false)) => Some(found),
+        _ => None,
+    }
+}
+
 /// Play in StreamHub: find the stream's (ad-free) playlist address with Streamlink, without
 /// starting a player. `attempt` picks the proxy tried first (0 = the first in the list): after
 /// an ad, StreamHub's player asks again with the next one.
@@ -687,6 +773,20 @@ pub async fn resolve_stream(
             Err(_) => {}
         },
         Platform::Twitch if settings.proxy_enabled && find_plugin(&app).is_some() => {
+            // got ready ahead of time (and still without the ad): straight away
+            if attempt == 0 {
+                if let Some(found) = take_prefetched(&channel, &settings).await {
+                    return Ok(ResolvedStream {
+                        url: crate::fastplay::proxied(&found.url),
+                        qualities: found.qualities,
+                        server: found.server,
+                        last: found.last,
+                        direct: false,
+                        index: found.index,
+                        ad_break: false,
+                    });
+                }
+            }
             // signed in to Twitch in StreamHub: the stream as you, from the hidden Twitch page, at
             // the same time (Twitch often leaves the opening ad out for a signed-in viewer)
             let signed = {
