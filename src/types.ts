@@ -82,6 +82,8 @@ export interface Settings {
   ytShortsEnglish: boolean;
   /** YouTube: channels hidden everywhere. */
   ytHiddenChannels: { id: string; name: string }[];
+  /** YouTube: pointing at a video gets it ready (YouTube's page loads, SponsorBlock is looked up). */
+  ytWarmUp: boolean;
   /** Crunchyroll: episodes play in a Crunchyroll window (Edge app mode) instead of the tab. */
   crPlayInWindow: boolean;
 }

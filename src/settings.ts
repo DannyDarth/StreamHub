@@ -39,6 +39,7 @@ export const DEFAULTS: Settings = {
   ytBraveAdblock: true,
   twitchWarmUp: true,
   ytHiddenChannels: [],
+  ytWarmUp: true,
   crPlayInWindow: false,
 };
 
