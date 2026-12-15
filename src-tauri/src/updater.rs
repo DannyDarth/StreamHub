@@ -22,6 +22,16 @@ pub struct Update {
 }
 
 pub fn valid_version(version: &str) -> bool {
+    // a test build: "2.8.4-test.12" (Settings → Updates → Get test builds)
+    let version = match version.split_once("-test.") {
+        Some((base, run)) => {
+            if run.is_empty() || run.len() > 7 || !run.chars().all(|c| c.is_ascii_digit()) {
+                return false;
+            }
+            base
+        }
+        None => version,
+    };
     let parts: Vec<&str> = version.split('.').collect();
     parts.len() == 3
         && parts
@@ -99,7 +109,8 @@ pub async fn download_update(app: AppHandle, version: String) -> Result<(), Stri
     let release: Release =
         serde_json::from_str(&download_text(&client, &format!("{RELEASES}{version}")).await?)
             .map_err(|e| e.to_string())?;
-    if release.draft || release.prerelease {
+    // test builds are published as prereleases (and only asked for with Get test builds on)
+    if release.draft || (release.prerelease && !version.contains("-test.")) {
         return Err("Not a published release".into());
     }
     let installer_name = format!("StreamHub_{version}_x64-setup.exe");
@@ -219,6 +230,9 @@ mod tests {
         assert!(valid_version("2.0.2"));
         assert!(!valid_version("2.0"));
         assert!(!valid_version("2.0.2-beta"));
+        assert!(valid_version("2.8.4-test.12"));
+        assert!(!valid_version("2.8.4-test."));
+        assert!(!valid_version("2.8.4-test.1;calc"));
         assert!(!valid_version("2.0.2;calc"));
     }
 
