@@ -502,6 +502,7 @@ function updateSettings(patch: Partial<Settings>) {
   if (patch.theme) applyTheme(state.settings.theme);
   if (patch.streamLanguage !== undefined) browse.clearCache();
   if (patch.crPlayInWindow !== undefined) void invoke("cr_episodes_in_window", { on: patch.crPlayInWindow });
+  if (patch.testUpdates !== undefined) void checkUpdates();
   if (patch.crCloseHidden !== undefined) void invoke("cr_close_when_hidden", { on: patch.crCloseHidden });
 }
 
@@ -855,6 +856,10 @@ const ytCtx: yt.YtCtx = {
     }
     render();
   },
+  unhideChannel: (id) => {
+    updateSettings({ ytHiddenChannels: state.settings.ytHiddenChannels.filter((c) => c.id !== id) });
+    render();
+  },
 };
 
 function ytSubnav(): HTMLElement {
@@ -1006,7 +1011,7 @@ function ytSettings(): HTMLElement[] {
             ),
           ),
         )
-      : h("p", { class: "muted" }, "None. Hover a video and click ⊘ Hide channel to hide one."),
+      : h("p", { class: "muted" }, "None. Hover a video and click ⊘ Hide channel, or open a channel and click ⊘ Don't recommend channel."),
     checkbox(
       "Add videos I watch to my YouTube history",
       "When you're signed in, videos you play in StreamHub show up in your YouTube watch history (and the History tab), as if you watched them on YouTube. YouTube only gets the same report its own player sends; no ads are requested.",
@@ -1656,6 +1661,11 @@ function settingsView(): HTMLElement {
             "Download new versions in the background and install them when StreamHub restarts or you quit it. Not for the portable build.",
             "autoUpdate",
           ),
+          checkbox(
+            "Get test builds",
+            "Also offer test builds: new things to try before they're released. They install like updates (Restart to update). Turn it off to stay on releases: the next release then updates over the test build.",
+            "testUpdates",
+          ),
           h(
             "p",
             {},
@@ -1840,7 +1850,7 @@ function updateBanner(): HTMLElement | null {
     return h(
       "div",
       { class: "banner update" },
-      h("span", {}, h("strong", {}, `StreamHub ${u.version} is ready`), ". It installs when you close StreamHub, or now:"),
+      h("span", {}, h("strong", {}, `${u.test ? "Test build" : "StreamHub"} ${u.version} is ready`), ". It installs when you close StreamHub, or now:"),
       h(
         "button",
         {
@@ -1859,7 +1869,7 @@ function updateBanner(): HTMLElement | null {
   return h(
     "div",
     { class: "banner update" },
-    h("span", {}, h("strong", {}, `StreamHub ${u.version} is available`), ` (you have ${state.appVersion}).`),
+    h("span", {}, h("strong", {}, `${u.test ? "Test build" : "StreamHub"} ${u.version} is available`), ` (you have ${state.appVersion}).`),
     h(
       "button",
       { class: "small primary-small", onclick: () => void invoke("open_release_page", { url: u.url }) },
@@ -1884,7 +1894,7 @@ async function checkUpdates(manual = false) {
   lastUpdateCheck = Date.now();
   try {
     state.appVersion ||= await getVersion();
-    const update = await checkForUpdate(state.appVersion);
+    const update = await checkForUpdate(state.appVersion, state.settings.testUpdates === true);
     const isNew = update && update.version !== state.update?.version;
     state.update = update;
     if (update && state.settings.autoUpdate && !state.updateReady && state.updateDownloading !== update.version) {
@@ -1895,7 +1905,11 @@ async function checkUpdates(manual = false) {
     if (isNew && localStorage.getItem(DISMISSED_KEY) !== update.version) {
       let granted = await isPermissionGranted();
       if (!granted) granted = (await requestPermission()) === "granted";
-      if (granted) sendNotification({ title: `StreamHub ${update.version} is available`, body: "Open StreamHub to download it." });
+      if (granted)
+        sendNotification({
+          title: `${update.test ? "Test build" : "StreamHub"} ${update.version} is available`,
+          body: "Open StreamHub to download it.",
+        });
     }
   } catch (e) {
     if (manual) state.error = `Couldn't check for updates: ${String(e)}`;

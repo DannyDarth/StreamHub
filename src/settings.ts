@@ -26,6 +26,7 @@ export const DEFAULTS: Settings = {
   streamLanguage: "",
   checkUpdates: true,
   autoUpdate: true,
+  testUpdates: false,
   playIn: "external",
   miniPlayer: "corner",
   sbActions: { ...DEFAULT_ACTIONS },
