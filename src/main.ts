@@ -856,6 +856,10 @@ const ytCtx: yt.YtCtx = {
     }
     render();
   },
+  unhideChannel: (id) => {
+    updateSettings({ ytHiddenChannels: state.settings.ytHiddenChannels.filter((c) => c.id !== id) });
+    render();
+  },
 };
 
 function ytSubnav(): HTMLElement {
@@ -1007,7 +1011,7 @@ function ytSettings(): HTMLElement[] {
             ),
           ),
         )
-      : h("p", { class: "muted" }, "None. Hover a video and click ⊘ Hide channel to hide one."),
+      : h("p", { class: "muted" }, "None. Hover a video and click ⊘ Hide channel, or open a channel and click ⊘ Don't recommend channel."),
     checkbox(
       "Add videos I watch to my YouTube history",
       "When you're signed in, videos you play in StreamHub show up in your YouTube watch history (and the History tab), as if you watched them on YouTube. YouTube only gets the same report its own player sends; no ads are requested.",
