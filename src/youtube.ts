@@ -53,6 +53,8 @@ export interface YtCtx {
   settings(): Settings;
   /** Hide a channel everywhere in YouTube (Settings → YouTube lists them). */
   hideChannel(id: string, name: string): void;
+  /** Undo hideChannel (the channel's page: Recommend again). */
+  unhideChannel?(id: string): void;
 }
 
 export let nav: YtPage[] = [{ kind: "home" }];
@@ -663,7 +665,21 @@ function channel(ctx: YtCtx, id: string): HTMLElement {
       "div",
       { class: "channel-head" },
       c.avatar ? h("img", { class: "channel-avatar", src: c.avatar, alt: "", referrerpolicy: "no-referrer" }) : h("span", { class: "channel-avatar" }),
-      h("div", { class: "channel-info" }, h("h1", {}, c.name), c.description ? h("p", { class: "bio" }, c.description.slice(0, 400)) : null),
+      h(
+        "div",
+        { class: "channel-info" },
+        h("h1", {}, c.name),
+        c.description ? h("p", { class: "bio" }, c.description.slice(0, 400)) : null,
+        // Don't recommend channel: nothing from it on Home, Subscriptions, search or Shorts
+        ctx.settings().ytHiddenChannels.some((x) => x.id === id)
+          ? h(
+              "p",
+              { class: "muted" },
+              `Not recommended: nothing from ${c.name} shows in your lists. `,
+              h("button", { class: "link", onclick: () => ctx.unhideChannel?.(id) }, "Recommend again"),
+            )
+          : h("button", { class: "small", onclick: () => ctx.hideChannel(id, c.name) }, "⊘ Don't recommend channel"),
+      ),
     ),
     (() => {
       const videos = ytfilter.visible(c.videos, ctx.render, false);
