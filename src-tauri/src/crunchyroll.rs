@@ -296,6 +296,11 @@ fn active_page(app: &AppHandle) -> Option<tauri::Webview> {
     app.get_webview(&label(active))
 }
 
+/// StreamHub's window was closed to the tray: Crunchyroll's full screen ends with it.
+pub fn leave_fullscreen(app: &AppHandle) {
+    set_fullscreen(app, false);
+}
+
 fn set_fullscreen(app: &AppHandle, on: bool) {
     if FULLSCREEN.swap(on, Ordering::SeqCst) == on {
         return;

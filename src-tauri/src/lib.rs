@@ -15,6 +15,7 @@ mod watch_page;
 mod youtube;
 mod ytdlp;
 
+use tauri::Emitter;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WindowEvent};
@@ -206,6 +207,11 @@ pub fn run() {
                                 return;
                             }
                         }
+                        // never left stuck in full screen (no title bar, no X): it opens again as a
+                        // normal window from the tray
+                        crunchyroll::leave_fullscreen(app);
+                        let _ = window.set_fullscreen(false);
+                        let _ = app.emit("window-closed-to-tray", ());
                         let _ = window.hide();
                     }
                     WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
