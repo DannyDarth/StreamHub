@@ -86,7 +86,7 @@ async fn fetch(client: &reqwest::Client, dir: &Path, file: &str, url: &str) -> O
 }
 
 /// What a page gets from the engine: the scriptlets to run first, and CSS hiding the ad boxes.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct PageRules {
     pub script: String,
     pub css: String,
@@ -116,12 +116,55 @@ static CACHE: tokio::sync::Mutex<Option<(SystemTime, PageRules)>> =
 /// The engine's rules for a YouTube page (worked out once, again after a day). Empty when the
 /// lists can't be had: StreamHub's own ad removal still runs.
 pub async fn youtube_rules(app: &AppHandle) -> PageRules {
-    let mut cache = CACHE.lock().await;
-    if let Some((at, rules)) = cache.as_ref() {
-        if SystemTime::now().duration_since(*at).unwrap_or_default() < REFRESH {
+    let stale = |at: &SystemTime| SystemTime::now().duration_since(*at).unwrap_or_default() >= REFRESH;
+    {
+        let mut cache = CACHE.lock().await;
+        // worked out before (this time, or saved from the last time StreamHub ran): straight away,
+        // worked out again in the background when it's a day old
+        if cache.is_none() {
+            *cache = dir(app).and_then(|d| load_saved(&d));
+        }
+        if let Some((at, rules)) = cache.as_ref() {
+            if stale(at) {
+                refresh_in_background(app);
+            }
             return rules.clone();
         }
     }
+    work_out(app).await
+}
+
+/// The rules as saved last time: (when they were worked out, rules).
+fn load_saved(dir: &Path) -> Option<(SystemTime, PageRules)> {
+    #[derive(serde::Deserialize)]
+    struct Saved {
+        at: u64,
+        rules: PageRules,
+    }
+    let saved: Saved = serde_json::from_slice(&std::fs::read(dir.join(SAVED)).ok()?).ok()?;
+    if saved.rules.script.is_empty() && saved.rules.css.is_empty() {
+        return None;
+    }
+    Some((SystemTime::UNIX_EPOCH + Duration::from_secs(saved.at), saved.rules))
+}
+
+const SAVED: &str = "youtube-rules.json";
+static REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn refresh_in_background(app: &AppHandle) {
+    if REFRESHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        work_out(&app).await;
+        REFRESHING.store(false, std::sync::atomic::Ordering::SeqCst);
+    });
+}
+
+/// Fetch the lists (when a day old) and work out the rules with Brave's engine (some seconds),
+/// then keep them (and save them for next time).
+async fn work_out(app: &AppHandle) -> PageRules {
     let Some(dir) = dir(app) else {
         return PageRules::default();
     };
@@ -146,7 +189,18 @@ pub async fn youtube_rules(app: &AppHandle) -> PageRules {
     let rules = tauri::async_runtime::spawn_blocking(move || build(lists, resources))
         .await
         .unwrap_or_default();
-    *cache = Some((SystemTime::now(), rules.clone()));
+    if rules.script.is_empty() && rules.css.is_empty() {
+        return rules;
+    }
+    let now = SystemTime::now();
+    let at = now.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
+    if let Ok(json) = serde_json::to_vec(&serde_json::json!({ "at": at, "rules": &rules })) {
+        let tmp = dir.join(SAVED).with_extension("download");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, dir.join(SAVED));
+        }
+    }
+    *CACHE.lock().await = Some((now, rules.clone()));
     rules
 }
 

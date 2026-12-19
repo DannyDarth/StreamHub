@@ -1960,7 +1960,7 @@ function render() {
   if (state.view === "youtube" && !ytPageWarmed) {
     ytPageWarmed = true;
     void invoke("yw_preload").catch(() => {});
-  } else if (state.view !== "youtube" && ytPageWarmed && !watchPage.isOpen()) {
+  } else if (state.view !== "youtube" && ytPageWarmed) {
     ytPageWarmed = false;
     void invoke("yw_hide").catch(() => {});
   }

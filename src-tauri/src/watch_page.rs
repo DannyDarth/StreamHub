@@ -333,6 +333,8 @@ pub async fn yw_preload(app: AppHandle) -> Result<(), String> {
 }
 
 pub async fn preload(app: &AppHandle) {
+    // back on the YouTube tab: a page about to be closed is kept
+    HIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     if app.get_webview(LABEL).is_some() || CREATING.swap(true, std::sync::atomic::Ordering::SeqCst)
     {
         return;
@@ -427,9 +429,11 @@ fn watch_video(app: AppHandle) {
 
 /// Hide the video page (Back, or another tab): out of sight and paused.
 #[tauri::command]
-pub async fn yw_hide(app: AppHandle) -> Result<(), String> {
+pub async fn yw_hide(app: AppHandle, close: Option<bool>) -> Result<(), String> {
     PLACE.lock().unwrap().take();
-    {
+    // back to YouTube's lists (StreamHub's YouTube tab): kept, so the next video opens at once;
+    // another StreamHub tab: closed soon (its memory freed)
+    if close.unwrap_or(true) {
         // closed after a while hidden, to free its memory (it's made again when needed)
         let hide = HIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let app = app.clone();
