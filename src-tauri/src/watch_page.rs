@@ -451,7 +451,7 @@ pub async fn yw_hide(app: AppHandle, close: Option<bool>) -> Result<(), String> 
     }
     if let Some(page) = app.get_webview(LABEL) {
         let _ = page.eval(
-            "window.__shHidden = true; for (const v of document.querySelectorAll('video')) v.pause();",
+            "window.__shHidden = true; for (const v of document.querySelectorAll('video')) v.pause(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});",
         );
         let _ = page.set_position(LogicalPosition::new(-20_000.0, 0.0));
     }

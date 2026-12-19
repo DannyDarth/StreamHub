@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   isPermissionGranted,
   requestPermission,
@@ -588,6 +589,11 @@ void listen<string>("crunchyroll-error", ({ payload }) => crError(payload));
 // Esc in StreamHub's own page (focus left on the bar) leaves Crunchyroll's full screen too
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && state.view === "crunchyroll" && crTabs.fullscreen) void invoke("cr_action", { action: "fullscreen" });
+  // Esc also gets the window out of a full screen nothing in StreamHub asked for (no title bar, no X)
+  else if (e.key === "Escape" && !player.isFullscreen() && !crTabs.fullscreen) {
+    const win = getCurrentWindow();
+    void win.isFullscreen().then((on) => (on ? win.setFullscreen(false) : undefined)).catch(() => {});
+  }
 });
 
 void listen<CrTabs>("crunchyroll-tabs", ({ payload }) => {
