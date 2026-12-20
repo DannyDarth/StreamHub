@@ -450,11 +450,12 @@ const HOME: &str = r#"
   // StreamHub): more like those, from each one's related videos, so Home never runs out
   if (token && token.startsWith("rel:")) {
     const ids = token.slice(4).split(",").filter((id) => /^[\w-]{11}$/.test(id)).slice(0, 3);
+    // all at once
+    const pages = await Promise.all(ids.map((id) => api("next", { videoId: id }, signedIn).catch(() => ({ status: 0 }))));
     const videos = [];
-    for (const id of ids) {
-      const r = await api("next", { videoId: id }, signedIn);
-      if (r.status === 200) videos.push(...collect(r.data).videos.filter((v) => v.id !== id));
-    }
+    pages.forEach((r, i) => {
+      if (r.status === 200) videos.push(...collect(r.data).videos.filter((v) => v.id !== ids[i]));
+    });
     return { status: 200, items: { videos, next: null } };
   }
   const r = await api("browse", token ? { continuation: token } : { browseId: "FEwhat_to_watch" }, signedIn);

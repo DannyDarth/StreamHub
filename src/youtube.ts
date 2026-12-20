@@ -177,7 +177,8 @@ function feedEnd(ctx: YtCtx, key: string, command: string, entry: Entry): HTMLEl
     (entries) => {
       if (entries.some((e) => e.isIntersecting)) loadMore(ctx, key, command);
     },
-    { rootMargin: "1200px" },
+    // well before the end, so the next page is usually there by the time you get to it
+    { rootMargin: "3000px" },
   );
   moreObserver.observe(end);
   return end;
