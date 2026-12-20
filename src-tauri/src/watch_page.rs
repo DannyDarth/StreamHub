@@ -263,8 +263,11 @@ pub async fn yw_show(
     HIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     *PLACE.lock().unwrap() = Some((x, y, width, height));
     if let Some(page) = app.get_webview(LABEL) {
-        place(&page);
         let same = page_video(&page).is_some_and(|v| v == id);
+        if !same {
+            go_to(&app, &id);
+        }
+        place(&page);
         if same {
             let _ = page.eval(
                 "if (window.__shHidden) { window.__shHidden = false; const v = window.__shMainVideo ? window.__shMainVideo() : document.querySelector('#movie_player video'); if (v) v.play().catch(() => {}); }",
@@ -302,16 +305,50 @@ pub async fn yw_show(
         String::new()
     };
     MADE_WITH_BRAVE.store(brave, std::sync::atomic::Ordering::SeqCst);
+    go_to(&app, &id);
     let made = make(&app, url, &rules);
     CREATING.store(false, std::sync::atomic::Ordering::SeqCst);
     made
 }
 
-/// In place when it has loaded and StreamHub wants it shown; out of sight otherwise.
+/// The video being gone to: the page stays out of sight until it's on it (not showing YouTube's
+/// "You" page it was got ready on, or the last video, meanwhile).
+static GOING_TO: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Out of sight until the page is on this video (at most 8 s), then in place.
+fn go_to(app: &AppHandle, id: &str) {
+    *GOING_TO.lock().unwrap() = Some(id.to_string());
+    let app = app.clone();
+    let id = id.to_string();
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..80 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if GOING_TO.lock().unwrap().as_deref() != Some(id.as_str()) {
+                return;
+            }
+            let Some(page) = app.get_webview(LABEL) else { continue };
+            if page_video(&page).is_some_and(|v| v == id) {
+                break;
+            }
+        }
+        let mut going = GOING_TO.lock().unwrap();
+        if going.as_deref() == Some(id.as_str()) {
+            *going = None;
+            drop(going);
+            if let Some(page) = app.get_webview(LABEL) {
+                place(&page);
+            }
+        }
+    });
+}
+
+/// In place when it has loaded (and is on the video asked for) and StreamHub wants it shown; out
+/// of sight otherwise.
 fn place(page: &tauri::Webview) {
     let want = *PLACE.lock().unwrap();
+    let arrived = GOING_TO.lock().unwrap().is_none();
     match want {
-        Some((x, y, w, h)) if LOADED.load(std::sync::atomic::Ordering::SeqCst) => {
+        Some((x, y, w, h)) if LOADED.load(std::sync::atomic::Ordering::SeqCst) && arrived => {
             let _ = page.set_position(LogicalPosition::new(x, y));
             let _ = page.set_size(LogicalSize::new(w, h));
         }
