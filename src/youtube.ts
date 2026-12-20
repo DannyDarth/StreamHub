@@ -84,6 +84,8 @@ interface Entry {
   paged?: boolean;
   more?: boolean;
   moreError?: string;
+  /** Pages in a row that added no new video (Home's fresh sets can repeat): 3 ends the feed. */
+  stale?: number;
 }
 
 /** One page of a feed (Home, Subscriptions). */
@@ -128,7 +130,9 @@ function loadMore(ctx: YtCtx, key: string, command: string): void {
     .then((page) => {
       if (cache.get(key) !== entry) return;
       const seen = new Set(feed.videos.map((v) => v.id));
-      entry.data = { videos: [...feed.videos, ...page.videos.filter((v) => !seen.has(v.id))], next: page.next };
+      const added = page.videos.filter((v) => !seen.has(v.id));
+      entry.stale = added.length ? 0 : (entry.stale ?? 0) + 1;
+      entry.data = { videos: [...feed.videos, ...added], next: entry.stale >= 3 ? null : page.next };
       entry.paged = true;
     })
     .catch((e) => {
