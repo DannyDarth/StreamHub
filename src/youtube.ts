@@ -132,7 +132,11 @@ function loadMore(ctx: YtCtx, key: string, command: string): void {
       const seen = new Set(feed.videos.map((v) => v.id));
       const added = page.videos.filter((v) => !seen.has(v.id));
       entry.stale = added.length ? 0 : (entry.stale ?? 0) + 1;
-      entry.data = { videos: [...feed.videos, ...added], next: entry.stale >= 3 ? null : page.next };
+      const videos = [...feed.videos, ...added];
+      let next = entry.stale >= 3 ? null : page.next;
+      // Home never ends: past YouTube's own pages, more like videos already on it
+      if (key === "home" && (!next || !added.length) && entry.stale < 8) next = relatedToken(videos);
+      entry.data = { videos, next };
       entry.paged = true;
     })
     .catch((e) => {
@@ -143,6 +147,14 @@ function loadMore(ctx: YtCtx, key: string, command: string): void {
       entry.more = false;
       ctx.render();
     });
+}
+
+/** "rel:" and 3 videos picked at random from the newest on the list (for more like them). */
+function relatedToken(videos: YtVideo[]): string | null {
+  const pool = videos.slice(-60).filter((v) => !v.live);
+  const picked: string[] = [];
+  while (pool.length && picked.length < 3) picked.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0].id);
+  return picked.length ? `rel:${picked.join(",")}` : null;
 }
 
 let moreObserver: IntersectionObserver | null = null;

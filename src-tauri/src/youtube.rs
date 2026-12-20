@@ -446,20 +446,22 @@ const HISTORY_REMOVE: &str = r#"
 const HOME: &str = r#"
   const token = __TOKEN__;
   const signedIn = Boolean(cookie("SAPISID") || cookie("__Secure-3PAPISID"));
+  // past the end of YouTube's own pages ("rel:" and up to 3 videos already on Home, picked by
+  // StreamHub): more like those, from each one's related videos, so Home never runs out
+  if (token && token.startsWith("rel:")) {
+    const ids = token.slice(4).split(",").filter((id) => /^[\w-]{11}$/.test(id)).slice(0, 3);
+    const videos = [];
+    for (const id of ids) {
+      const r = await api("next", { videoId: id }, signedIn);
+      if (r.status === 200) videos.push(...collect(r.data).videos.filter((v) => v.id !== id));
+    }
+    return { status: 200, items: { videos, next: null } };
+  }
   const r = await api("browse", token ? { continuation: token } : { browseId: "FEwhat_to_watch" }, signedIn);
   if (r.status !== 200 && !token) return { status: r.status };
-  const videos = r.status === 200 ? collect(r.data).videos : [];
-  let next = r.status === 200 ? nextPage(r.data) : null;
-  // YouTube's next pages ran out (or that page failed): a fresh set of recommendations goes on
-  // the end, so Home keeps going (videos already shown are left out by StreamHub)
-  if (token && !next) {
-    const fresh = await api("browse", { browseId: "FEwhat_to_watch" }, signedIn);
-    if (fresh.status === 200) {
-      videos.push(...collect(fresh.data).videos);
-      next = nextPage(fresh.data);
-    }
-  }
-  return { status: 200, items: { videos, next } };
+  // a page that failed: StreamHub goes on with related videos (next: null)
+  if (r.status !== 200) return { status: 200, items: { videos: [], next: null } };
+  return { status: 200, items: { videos: collect(r.data).videos, next: nextPage(r.data) } };
 "#;
 
 /// Which videos YouTube labels as made or meaningfully altered with AI: `{ <id>: true|false }`.
