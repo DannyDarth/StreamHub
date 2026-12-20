@@ -84,6 +84,8 @@ interface Entry {
   paged?: boolean;
   more?: boolean;
   moreError?: string;
+  /** Pages in a row that added no new video (Home's fresh sets can repeat): 3 ends the feed. */
+  stale?: number;
 }
 
 /** One page of a feed (Home, Subscriptions). */
@@ -128,7 +130,13 @@ function loadMore(ctx: YtCtx, key: string, command: string): void {
     .then((page) => {
       if (cache.get(key) !== entry) return;
       const seen = new Set(feed.videos.map((v) => v.id));
-      entry.data = { videos: [...feed.videos, ...page.videos.filter((v) => !seen.has(v.id))], next: page.next };
+      const added = page.videos.filter((v) => !seen.has(v.id));
+      entry.stale = added.length ? 0 : (entry.stale ?? 0) + 1;
+      const videos = [...feed.videos, ...added];
+      let next = entry.stale >= 3 ? null : page.next;
+      // Home never ends: past YouTube's own pages, more like videos already on it
+      if (key === "home" && (!next || !added.length) && entry.stale < 8) next = relatedToken(videos);
+      entry.data = { videos, next };
       entry.paged = true;
     })
     .catch((e) => {
@@ -139,6 +147,14 @@ function loadMore(ctx: YtCtx, key: string, command: string): void {
       entry.more = false;
       ctx.render();
     });
+}
+
+/** "rel:" and 3 videos picked at random from the newest on the list (for more like them). */
+function relatedToken(videos: YtVideo[]): string | null {
+  const pool = videos.slice(-60).filter((v) => !v.live);
+  const picked: string[] = [];
+  while (pool.length && picked.length < 3) picked.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0].id);
+  return picked.length ? `rel:${picked.join(",")}` : null;
 }
 
 let moreObserver: IntersectionObserver | null = null;
@@ -161,7 +177,8 @@ function feedEnd(ctx: YtCtx, key: string, command: string, entry: Entry): HTMLEl
     (entries) => {
       if (entries.some((e) => e.isIntersecting)) loadMore(ctx, key, command);
     },
-    { rootMargin: "1200px" },
+    // well before the end, so the next page is usually there by the time you get to it
+    { rootMargin: "3000px" },
   );
   moreObserver.observe(end);
   return end;

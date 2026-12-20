@@ -51,7 +51,8 @@ function sync() {
   if (!current || !slot.isConnected) {
     if (last !== "hidden") {
       last = "hidden";
-      void invoke("yw_hide").catch(() => {});
+      // only hidden (closed when StreamHub leaves the YouTube tab, see main.ts)
+      void invoke("yw_hide", { close: false }).catch(() => {});
     }
     return;
   }

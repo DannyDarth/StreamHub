@@ -12,6 +12,7 @@
 import Hls from "hls.js";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
 import { h } from "./ui";
 import type { AdblockStatus, Platform, Settings } from "./types";
 import * as sponsorblock from "./sponsorblock";
@@ -136,6 +137,12 @@ export function init(context: PlayerCtx): void {
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && fullscreen) void setFullscreen(false);
+  });
+  // closed to the tray: the window left full screen (see lib.rs)
+  void listen("window-closed-to-tray", () => {
+    if (!fullscreen) return;
+    fullscreen = false;
+    layout();
   });
   video.addEventListener("timeupdate", checkSegments);
   video.addEventListener("timeupdate", savePosition);
@@ -1021,6 +1028,11 @@ function layout() {
   document.body.classList.toggle("player-full", current?.mode === "full");
   renderBar();
   renderComments();
+}
+
+/** The player has StreamHub's window in full screen. */
+export function isFullscreen(): boolean {
+  return fullscreen;
 }
 
 async function setFullscreen(on: boolean) {

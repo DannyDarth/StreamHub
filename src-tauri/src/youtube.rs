@@ -180,7 +180,7 @@ const WRAPPER: &str = r#"
       // the token sits in the continuation item's endpoint, sometimes wrapped in a
       // commandExecutorCommand, so look anywhere inside it
       if (n.continuationItemRenderer) {
-        const m = JSON.stringify(n.continuationItemRenderer).match(/"continuationCommand":\{"token":"([^"]+)"/);
+        const m = JSON.stringify(n.continuationItemRenderer).match(/"continuationCommand":\{[^{}]*?"token":"([^"]+)"/);
         if (m) token = m[1];
         return;
       }
@@ -446,8 +446,22 @@ const HISTORY_REMOVE: &str = r#"
 const HOME: &str = r#"
   const token = __TOKEN__;
   const signedIn = Boolean(cookie("SAPISID") || cookie("__Secure-3PAPISID"));
+  // past the end of YouTube's own pages ("rel:" and up to 3 videos already on Home, picked by
+  // StreamHub): more like those, from each one's related videos, so Home never runs out
+  if (token && token.startsWith("rel:")) {
+    const ids = token.slice(4).split(",").filter((id) => /^[\w-]{11}$/.test(id)).slice(0, 3);
+    // all at once
+    const pages = await Promise.all(ids.map((id) => api("next", { videoId: id }, signedIn).catch(() => ({ status: 0 }))));
+    const videos = [];
+    pages.forEach((r, i) => {
+      if (r.status === 200) videos.push(...collect(r.data).videos.filter((v) => v.id !== ids[i]));
+    });
+    return { status: 200, items: { videos, next: null } };
+  }
   const r = await api("browse", token ? { continuation: token } : { browseId: "FEwhat_to_watch" }, signedIn);
-  if (r.status !== 200) return { status: r.status };
+  if (r.status !== 200 && !token) return { status: r.status };
+  // a page that failed: StreamHub goes on with related videos (next: null)
+  if (r.status !== 200) return { status: 200, items: { videos: [], next: null } };
   return { status: 200, items: { videos: collect(r.data).videos, next: nextPage(r.data) } };
 "#;
 

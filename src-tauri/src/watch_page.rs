@@ -248,6 +248,9 @@ pub async fn yw_show(
 ) -> Result<(), String> {
     let url = watch_url(&id)?;
     let brave = brave.unwrap_or(true);
+    // opened again while the page was being closed: a new page, once the old one is gone
+    HIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    wait_closed().await;
     // the setting changed: the page is made again with (or without) Brave's engine
     if let Some(page) = app.get_webview(LABEL) {
         if MADE_WITH_BRAVE.load(std::sync::atomic::Ordering::SeqCst) != brave {
@@ -260,8 +263,11 @@ pub async fn yw_show(
     HIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     *PLACE.lock().unwrap() = Some((x, y, width, height));
     if let Some(page) = app.get_webview(LABEL) {
-        place(&page);
         let same = page_video(&page).is_some_and(|v| v == id);
+        if !same {
+            go_to(&app, &id);
+        }
+        place(&page);
         if same {
             let _ = page.eval(
                 "if (window.__shHidden) { window.__shHidden = false; const v = window.__shMainVideo ? window.__shMainVideo() : document.querySelector('#movie_player video'); if (v) v.play().catch(() => {}); }",
@@ -299,16 +305,50 @@ pub async fn yw_show(
         String::new()
     };
     MADE_WITH_BRAVE.store(brave, std::sync::atomic::Ordering::SeqCst);
+    go_to(&app, &id);
     let made = make(&app, url, &rules);
     CREATING.store(false, std::sync::atomic::Ordering::SeqCst);
     made
 }
 
-/// In place when it has loaded and StreamHub wants it shown; out of sight otherwise.
+/// The video being gone to: the page stays out of sight until it's on it (not showing YouTube's
+/// "You" page it was got ready on, or the last video, meanwhile).
+static GOING_TO: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Out of sight until the page is on this video (at most 8 s), then in place.
+fn go_to(app: &AppHandle, id: &str) {
+    *GOING_TO.lock().unwrap() = Some(id.to_string());
+    let app = app.clone();
+    let id = id.to_string();
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..80 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if GOING_TO.lock().unwrap().as_deref() != Some(id.as_str()) {
+                return;
+            }
+            let Some(page) = app.get_webview(LABEL) else { continue };
+            if page_video(&page).is_some_and(|v| v == id) {
+                break;
+            }
+        }
+        let mut going = GOING_TO.lock().unwrap();
+        if going.as_deref() == Some(id.as_str()) {
+            *going = None;
+            drop(going);
+            if let Some(page) = app.get_webview(LABEL) {
+                place(&page);
+            }
+        }
+    });
+}
+
+/// In place when it has loaded (and is on the video asked for) and StreamHub wants it shown; out
+/// of sight otherwise.
 fn place(page: &tauri::Webview) {
     let want = *PLACE.lock().unwrap();
+    let arrived = GOING_TO.lock().unwrap().is_none();
     match want {
-        Some((x, y, w, h)) if LOADED.load(std::sync::atomic::Ordering::SeqCst) => {
+        Some((x, y, w, h)) if LOADED.load(std::sync::atomic::Ordering::SeqCst) && arrived => {
             let _ = page.set_position(LogicalPosition::new(x, y));
             let _ = page.set_size(LogicalSize::new(w, h));
         }
@@ -333,6 +373,9 @@ pub async fn yw_preload(app: AppHandle) -> Result<(), String> {
 }
 
 pub async fn preload(app: &AppHandle) {
+    // back on the YouTube tab: a page about to be closed is kept
+    HIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    wait_closed().await;
     if app.get_webview(LABEL).is_some() || CREATING.swap(true, std::sync::atomic::Ordering::SeqCst)
     {
         return;
@@ -368,6 +411,7 @@ fn make(app: &AppHandle, url: Url, brave: &str) -> Result<(), String> {
             false
         });
     // made out of sight; it comes into place once it has loaded
+    LOADED.store(false, std::sync::atomic::Ordering::SeqCst);
     let (w, h) = PLACE
         .lock()
         .unwrap()
@@ -383,8 +427,12 @@ fn make(app: &AppHandle, url: Url, brave: &str) -> Result<(), String> {
     // never wait more than 12 s for it
     {
         let app = app.clone();
+        let made = MADE.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+            if MADE.load(std::sync::atomic::Ordering::SeqCst) != made || app.get_webview(LABEL).is_none() {
+                return;
+            }
             LOADED.store(true, std::sync::atomic::Ordering::SeqCst);
             if let Some(page) = app.get_webview(LABEL) {
                 place(&page);
@@ -425,11 +473,47 @@ fn watch_video(app: AppHandle) {
     });
 }
 
+/// Being closed: a video opened meanwhile waits for it to be gone, then gets a new page (it
+/// used to go to the closing page and stay black).
+static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Which page make() made last (its 12 s "loaded anyway" only counts for that one).
+static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+async fn close_page(app: &AppHandle) {
+    let Some(page) = app.get_webview(LABEL) else {
+        LOADED.store(false, std::sync::atomic::Ordering::SeqCst);
+        return;
+    };
+    CLOSING.store(true, std::sync::atomic::Ordering::SeqCst);
+    LOADED.store(false, std::sync::atomic::Ordering::SeqCst);
+    let _ = page.close();
+    for _ in 0..100 {
+        if app.get_webview(LABEL).is_none() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    LOADED.store(false, std::sync::atomic::Ordering::SeqCst);
+    CLOSING.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Wait (up to 5 s) for a page being closed to be gone.
+async fn wait_closed() {
+    for _ in 0..100 {
+        if !CLOSING.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 /// Hide the video page (Back, or another tab): out of sight and paused.
 #[tauri::command]
-pub async fn yw_hide(app: AppHandle) -> Result<(), String> {
+pub async fn yw_hide(app: AppHandle, close: Option<bool>) -> Result<(), String> {
     PLACE.lock().unwrap().take();
-    {
+    // back to YouTube's lists (StreamHub's YouTube tab): kept, so the next video opens at once;
+    // another StreamHub tab: closed soon (its memory freed)
+    if close.unwrap_or(true) {
         // closed after a while hidden, to free its memory (it's made again when needed)
         let hide = HIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let app = app.clone();
@@ -438,16 +522,13 @@ pub async fn yw_hide(app: AppHandle) -> Result<(), String> {
             if HIDES.load(std::sync::atomic::Ordering::SeqCst) == hide
                 && PLACE.lock().unwrap().is_none()
             {
-                if let Some(page) = app.get_webview(LABEL) {
-                    let _ = page.close();
-                }
-                LOADED.store(false, std::sync::atomic::Ordering::SeqCst);
+                close_page(&app).await;
             }
         });
     }
     if let Some(page) = app.get_webview(LABEL) {
         let _ = page.eval(
-            "window.__shHidden = true; for (const v of document.querySelectorAll('video')) v.pause();",
+            "window.__shHidden = true; for (const v of document.querySelectorAll('video')) v.pause(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});",
         );
         let _ = page.set_position(LogicalPosition::new(-20_000.0, 0.0));
     }
