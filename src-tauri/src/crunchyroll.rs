@@ -514,6 +514,11 @@ fn first_load_done(app: &AppHandle, id: u32) {
     });
 }
 
+/// Crunchyroll's player (Bitmovin) picks its copy protection by the browser it sees: told it's
+/// Edge (StreamHub's pages run on Edge's WebView2), it asks for PlayReady, which WebView2 doesn't
+/// have, and stops with KAT-6005. Told it's Chrome, it uses Widevine, which works.
+const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+
 fn new_tab(app: &AppHandle, url: Url) -> Result<u32, String> {
     if TABS.lock().unwrap().list.len() >= MAX_TABS {
         return Err(format!(
@@ -526,6 +531,7 @@ fn new_tab(app: &AppHandle, url: Url) -> Result<u32, String> {
     let id = NEXT.fetch_add(1, Ordering::SeqCst);
     let nav_app = app.clone();
     let builder = WebviewBuilder::new(label(id), WebviewUrl::External(url))
+        .user_agent(USER_AGENT)
         .initialization_script(&format!(
             "window.__streamhubEpisodesInWindow = {};\n{SCRIPT}",
             EPISODES_IN_WINDOW.load(Ordering::SeqCst)
