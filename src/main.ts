@@ -17,6 +17,7 @@ import {
 } from "./settings";
 import { AuthError, followedLive, validateToken } from "./twitch";
 import * as prefetch from "./prefetch";
+import * as toasts from "./toasts";
 import { loadKickSlugs, parseKickInput, saveKickSlugs } from "./kick";
 import { h } from "./ui";
 import { getVersion } from "@tauri-apps/api/app";
@@ -125,6 +126,40 @@ interface LiveItem {
   key: string;
   name: string;
   detail: string;
+  platform: "twitch" | "kick";
+  channel: string;
+  title: string;
+  game: string;
+  avatar?: string | null;
+}
+
+/** Whether a notification inside StreamHub would be seen: the window is open and in front (not in
+ * the tray, minimized or behind another window) and no page of another site (YouTube's video page,
+ * Crunchyroll) covers its corner. */
+async function inAppNoticeSeen(): Promise<{ seen: boolean; why: string }> {
+  if (state.settings.notifyInApp === false) return { seen: false, why: "StreamHub notifications are off" };
+  if (document.visibilityState === "hidden") return { seen: false, why: "StreamHub was hidden" };
+  try {
+    const win = getCurrentWindow();
+    if (!(await win.isVisible())) return { seen: false, why: "StreamHub was in the tray" };
+    if (await win.isMinimized()) return { seen: false, why: "StreamHub was minimized" };
+    // another window in front (a game, a browser) could hide StreamHub's corner
+    if (!(await win.isFocused())) return { seen: false, why: "another window was in front" };
+  } catch {
+    // can't tell: the page is visible, so it's shown in StreamHub
+  }
+  if (state.view === "crunchyroll") return { seen: false, why: "Crunchyroll covered the corner" };
+  if (state.view === "youtube" && watchPage.isOpen()) return { seen: false, why: "a YouTube video covered the corner" };
+  return { seen: true, why: "" };
+}
+
+/** The last live notification, for Settings → Notifications (to see what happened to it). */
+let lastNotice = "";
+
+function noteNotice(text: string) {
+  const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  lastNotice = `${time}: ${text}`;
+  if (state.view === "settings") render();
 }
 
 /** Notify about channels that weren't live at the previous check. Returns the new "known" set. */
@@ -134,9 +169,30 @@ async function notifyNew(items: LiveItem[], before: Set<string> | null, site: st
   const fresh = items.filter((i) => !before.has(i.key));
   if (fresh.length === 0) return live;
 
+  const names = fresh.map((i) => i.name).join(", ");
+  // StreamHub open: its own notifications in the corner; in the tray: Windows' (below)
+  const where = await inAppNoticeSeen();
+  if (where.seen) {
+    noteNotice(`${names} went live (shown in StreamHub)`);
+    toasts.show(
+      fresh.map((i) => ({ platform: i.platform, channel: i.channel, name: i.name, title: i.title, game: i.game, avatar: i.avatar })),
+      Number(state.settings.notifySeconds ?? "8"),
+      (t) => void watch(t.platform, t.channel),
+      () => {
+        state.view = "home";
+        render();
+      },
+    );
+    return live;
+  }
+
   let granted = await isPermissionGranted();
   if (!granted) granted = (await requestPermission()) === "granted";
-  if (!granted) return live;
+  if (!granted) {
+    noteNotice(`${names} went live (not shown: Windows didn't allow StreamHub's notifications)`);
+    return live;
+  }
+  noteNotice(`${names} went live (sent to Windows: ${where.why})`);
   if (fresh.length > 3) {
     sendNotification({ title: "StreamHub", body: `${fresh.length} of your ${site} channels went live` });
     return live;
@@ -160,7 +216,15 @@ async function refresh() {
     prefetch.warmPage(state.settings);
     if (document.hasFocus()) for (const s of streams.slice(0, 3)) prefetch.prefetch(state.settings, s.user_login);
     state.known = await notifyNew(
-      streams.map((st) => ({ key: st.user_id, name: st.user_name, detail: st.title || st.game_name })),
+      streams.map((st) => ({
+        key: st.user_id,
+        name: st.user_name,
+        detail: st.title || st.game_name,
+        platform: "twitch" as const,
+        channel: st.user_login,
+        title: st.title,
+        game: st.game_name,
+      })),
       state.known,
       "Twitch",
     );
@@ -314,7 +378,16 @@ async function doRefreshKick() {
     saveKickCache();
     const live = kickLive();
     state.kickKnown = await notifyNew(
-      live.map((c) => ({ key: c.slug, name: c.name, detail: c.title || c.category })),
+      live.map((c) => ({
+        key: c.slug,
+        name: c.name,
+        detail: c.title || c.category,
+        platform: "kick" as const,
+        channel: c.slug,
+        title: c.title,
+        game: c.category,
+        avatar: c.avatar,
+      })),
       state.kickKnown,
       "Kick",
     );
@@ -507,7 +580,7 @@ function updateSettings(patch: Partial<Settings>) {
   if (patch.crCloseHidden !== undefined) void invoke("cr_close_when_hidden", { on: patch.crCloseHidden });
 }
 
-function select<K extends "theme" | "buffer" | "streamLanguage" | "chatProvider" | "playIn" | "audioLanguage" | "miniPlayer">(
+function select<K extends "theme" | "buffer" | "streamLanguage" | "chatProvider" | "playIn" | "audioLanguage" | "miniPlayer" | "notifySeconds">(
   label: string,
   key: K,
   options: readonly (readonly [string, string])[],
@@ -1659,6 +1732,47 @@ function settingsView(): HTMLElement {
 
           h("h2", {}, "Notifications"),
           checkbox("Live notifications", "Notify me when a Twitch channel I follow or one of my Kick channels goes live.", "notifications"),
+          s.notifications
+            ? checkbox(
+                "Show them inside StreamHub",
+                "A small card slides in at the bottom-right corner of StreamHub, with Watch to open the stream. While StreamHub is in the tray or minimized (or YouTube or Crunchyroll covers the corner), Windows notifications are used instead.",
+                "notifyInApp",
+              )
+            : null,
+          s.notifications && s.notifyInApp !== false
+            ? select(
+                "Keep them on screen for",
+                "notifySeconds",
+                [
+                  ["5", "5 seconds"],
+                  ["8", "8 seconds"],
+                  ["15", "15 seconds"],
+                  ["30", "30 seconds"],
+                  ["0", "Until I close them"],
+                ],
+                "Pointing at one pauses its timer.",
+              )
+            : null,
+          s.notifications && s.notifyInApp !== false
+            ? h(
+                "div",
+                { class: "row" },
+                h(
+                  "button",
+                  {
+                    onclick: () =>
+                      toasts.show(
+                        [{ platform: "twitch", channel: "", name: "Test notification", title: "This is how a channel going live shows up", game: "Just Chatting" }],
+                        Number(state.settings.notifySeconds ?? "8"),
+                        () => {},
+                        () => {},
+                      ),
+                  },
+                  "Show a test notification",
+                ),
+              )
+            : null,
+          s.notifications ? h("small", { class: "muted" }, lastNotice ? `Last one: ${lastNotice}` : "No channel has gone live since StreamHub started.") : null,
 
           h("h2", {}, "Updates"),
           checkbox("Check for updates", "Look for a new StreamHub version on GitHub when StreamHub starts, every 30 minutes and when you come back to it.", "checkUpdates"),

@@ -17,6 +17,8 @@ export const DEFAULTS: Settings = {
   backupStream: false,
   badge: true,
   notifications: true,
+  notifyInApp: true,
+  notifySeconds: "8",
   // chat is optional: off until the user turns it on
   chatEnabled: false,
   chatProvider: "panel",
