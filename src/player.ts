@@ -531,14 +531,18 @@ function playlistHasAds(details: unknown): boolean {
     dateRanges?: Record<string, { id?: string; class?: string; attr?: Record<string, string> }>;
     fragments?: { title?: string | null; tagList?: string[][] }[];
   };
+  // the newest 3 pieces decide (titled "live", or an ad: "Amazon|…", "DCM|…"): after an ad break
+  // its pieces and markers stay at the top of the playlist for a minute or more while the stream
+  // is already back at the end, where the player starts (see tailHasAds)
+  const titles = (d.fragments ?? []).map((f) => (typeof f.title === "string" ? f.title.trim() : ""));
+  const verdict = newestAreAds(titles);
+  if (verdict !== null) return verdict;
   for (const range of Object.values(d.dateRanges ?? {})) {
     const cls = range.class ?? range.attr?.CLASS ?? "";
     if (cls === "twitch-stitched-ad" || String(range.id ?? "").startsWith("stitched-ad")) return true;
     if (Object.keys(range.attr ?? {}).some((k) => k.startsWith("X-TV-TWITCH-AD"))) return true;
   }
-  // a piece titled anything but "live" is an ad ("Amazon|…", "DCM|…", "InnovidAds…"); some copies carry
-  // the ad without the markers above
-  return (d.fragments ?? []).some((f) => typeof f.title === "string" && f.title.trim() !== "" && !/^live/i.test(f.title.trim()));
+  return false;
 }
 
 /** Black out and mute an ad that got through (no proxy left to switch to). */
@@ -564,9 +568,20 @@ function applyBlocking(on: boolean) {
 
 let savedMuted = false;
 
-/** The ad markers in a media playlist's text (as playlistHasAds, before hls.js reads it). */
+/** Whether the newest 3 pieces' titles are an ad (null: they have no titles). */
+function newestAreAds(titles: string[]): boolean | null {
+  const newest = titles.slice(-3);
+  if (!newest.some((t) => t !== "")) return null;
+  return newest.some((t) => t !== "" && !/^live/i.test(t));
+}
+
+/** Whether what plays next in a media playlist's text is an ad (as playlistHasAds, before hls.js
+ *  reads it): the newest pieces decide, not the ad's pieces still listed above them. */
 function textHasAds(text: string): boolean {
-  return /twitch-stitched-ad|X-TV-TWITCH-AD|"stitched-ad-|#EXTINF:[\d.]+,(?!live)[^\n]+/i.test(text);
+  const titles = [...text.matchAll(/#EXTINF:[\d.]+,([^\n]*)/g)].map((m) => m[1].trim());
+  const verdict = newestAreAds(titles);
+  if (verdict !== null) return verdict;
+  return /twitch-stitched-ad|X-TV-TWITCH-AD|"stitched-ad-/i.test(text);
 }
 
 const BACKUP_RETRY_MS = 5_000;
@@ -667,7 +682,7 @@ function startBackup(session: Current, url: string) {
     } catch {
       return;
     }
-    // ad-free twice in a row (8 s) before going back, so a gap between ads doesn't count
+    // ad-free twice in a row (6 s) before going back, so a gap between ads doesn't count
     if (++cleanChecks < 2) return;
     // the ad break is over: back to the stream
     window.clearInterval(session.backupTimer);
@@ -675,7 +690,7 @@ function startBackup(session: Current, url: string) {
     session.status = status("ok", "Ad-free stream", "Back from the ad break", null);
     renderBar();
     play(mainUrl!);
-  }, 4000);
+  }, 3000);
 }
 
 /** Ask Streamlink for the stream's ad-free address (with the proxy for this attempt) and play it. */
