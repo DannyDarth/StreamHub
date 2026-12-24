@@ -133,20 +133,33 @@ interface LiveItem {
   avatar?: string | null;
 }
 
-/** Whether a notification inside StreamHub would be seen: the window is open (not in the tray or
- * minimized) and no page of another site (YouTube's video page, Crunchyroll) covers its corner. */
-async function inAppNoticeSeen(): Promise<boolean> {
-  if (state.settings.notifyInApp === false) return false;
-  if (document.visibilityState === "hidden") return false;
+/** Whether a notification inside StreamHub would be seen: the window is open and in front (not in
+ * the tray, minimized or behind another window) and no page of another site (YouTube's video page,
+ * Crunchyroll) covers its corner. */
+async function inAppNoticeSeen(): Promise<{ seen: boolean; why: string }> {
+  if (state.settings.notifyInApp === false) return { seen: false, why: "StreamHub notifications are off" };
+  if (document.visibilityState === "hidden") return { seen: false, why: "StreamHub was hidden" };
   try {
     const win = getCurrentWindow();
-    if (!(await win.isVisible()) || (await win.isMinimized())) return false;
+    if (!(await win.isVisible())) return { seen: false, why: "StreamHub was in the tray" };
+    if (await win.isMinimized()) return { seen: false, why: "StreamHub was minimized" };
+    // another window in front (a game, a browser) could hide StreamHub's corner
+    if (!(await win.isFocused())) return { seen: false, why: "another window was in front" };
   } catch {
-    return false;
+    // can't tell: the page is visible, so it's shown in StreamHub
   }
-  if (state.view === "crunchyroll") return false;
-  if (state.view === "youtube" && watchPage.isOpen()) return false;
-  return true;
+  if (state.view === "crunchyroll") return { seen: false, why: "Crunchyroll covered the corner" };
+  if (state.view === "youtube" && watchPage.isOpen()) return { seen: false, why: "a YouTube video covered the corner" };
+  return { seen: true, why: "" };
+}
+
+/** The last live notification, for Settings → Notifications (to see what happened to it). */
+let lastNotice = "";
+
+function noteNotice(text: string) {
+  const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  lastNotice = `${time}: ${text}`;
+  if (state.view === "settings") render();
 }
 
 /** Notify about channels that weren't live at the previous check. Returns the new "known" set. */
@@ -156,8 +169,11 @@ async function notifyNew(items: LiveItem[], before: Set<string> | null, site: st
   const fresh = items.filter((i) => !before.has(i.key));
   if (fresh.length === 0) return live;
 
+  const names = fresh.map((i) => i.name).join(", ");
   // StreamHub open: its own notifications in the corner; in the tray: Windows' (below)
-  if (await inAppNoticeSeen()) {
+  const where = await inAppNoticeSeen();
+  if (where.seen) {
+    noteNotice(`${names} went live (shown in StreamHub)`);
     toasts.show(
       fresh.map((i) => ({ platform: i.platform, channel: i.channel, name: i.name, title: i.title, game: i.game, avatar: i.avatar })),
       Number(state.settings.notifySeconds ?? "8"),
@@ -172,7 +188,11 @@ async function notifyNew(items: LiveItem[], before: Set<string> | null, site: st
 
   let granted = await isPermissionGranted();
   if (!granted) granted = (await requestPermission()) === "granted";
-  if (!granted) return live;
+  if (!granted) {
+    noteNotice(`${names} went live (not shown: Windows didn't allow StreamHub's notifications)`);
+    return live;
+  }
+  noteNotice(`${names} went live (sent to Windows: ${where.why})`);
   if (fresh.length > 3) {
     sendNotification({ title: "StreamHub", body: `${fresh.length} of your ${site} channels went live` });
     return live;
@@ -1752,6 +1772,7 @@ function settingsView(): HTMLElement {
                 ),
               )
             : null,
+          s.notifications ? h("small", { class: "muted" }, lastNotice ? `Last one: ${lastNotice}` : "No channel has gone live since StreamHub started.") : null,
 
           h("h2", {}, "Updates"),
           checkbox("Check for updates", "Look for a new StreamHub version on GitHub when StreamHub starts, every 30 minutes and when you come back to it.", "checkUpdates"),

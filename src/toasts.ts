@@ -48,7 +48,10 @@ function dismiss(card: HTMLElement) {
       extra = 0;
     }
   };
-  card.addEventListener("animationend", gone, { once: true });
+  // the card's own slide-out (not the timer bar's end bubbling up)
+  card.addEventListener("animationend", (e) => {
+    if (e.target === card) gone();
+  });
   window.setTimeout(gone, 600);
 }
 
