@@ -42,6 +42,10 @@ export interface Settings {
   backupStream: boolean;
   badge: boolean;
   notifications: boolean;
+  /** Live notifications inside StreamHub's window (Windows' when it's in the tray). */
+  notifyInApp: boolean;
+  /** How long they stay: "5" | "8" | "15" | "30" seconds, "0" until closed. */
+  notifySeconds: string;
   chatEnabled: boolean;
   chatProvider: ChatProvider;
   chatAutoOpen: boolean;
