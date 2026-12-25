@@ -178,13 +178,12 @@ async function notifyNew(items: LiveItem[], before: Set<string> | null, site: st
   if (fresh.length === 0) return live;
 
   const names = fresh.map((i) => i.name).join(", ");
-  // StreamHub open: its own notifications in the corner; in the tray: Windows' (below)
-  const items = fresh.map((i) => ({ platform: i.platform, channel: i.channel, name: i.name, title: i.title, game: i.game, avatar: i.avatar }));
+  const cards = fresh.map((i) => ({ platform: i.platform, channel: i.channel, name: i.name, title: i.title, game: i.game, avatar: i.avatar }));
   const seconds = Number(state.settings.notifySeconds ?? "8");
   // Settings → Notifications → Where: in the screen's corner on top of everything (the default)
   if (notifyWhere() === "screen") {
     try {
-      await invoke("toast_show", { payload: { items, seconds } });
+      await invoke("toast_show", { payload: { items: cards, seconds } });
       noteNotice(`${names} went live (shown in the corner of your screen)`);
       return live;
     } catch (e) {
@@ -192,11 +191,12 @@ async function notifyNew(items: LiveItem[], before: Set<string> | null, site: st
       // Windows' instead (below)
     }
   }
+  // inside StreamHub when it's in front; else Windows' (below)
   const where = await inAppNoticeSeen();
   if (where.seen) {
     noteNotice(`${names} went live (shown in StreamHub)`);
     toasts.show(
-      items,
+      cards,
       seconds,
       (t) => void watch(t.platform, t.channel),
       () => {
