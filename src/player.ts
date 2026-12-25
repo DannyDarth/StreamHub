@@ -531,7 +531,7 @@ function playlistHasAds(details: unknown): boolean {
     dateRanges?: Record<string, { id?: string; class?: string; attr?: Record<string, string> }>;
     fragments?: { title?: string | null; tagList?: string[][] }[];
   };
-  // the newest 3 pieces decide (titled "live", or an ad: "Amazon|…", "DCM|…"): after an ad break
+  // the newest 6 pieces decide (titled "live", or an ad: "Amazon|…", "DCM|…"): after an ad break
   // its pieces and markers stay at the top of the playlist for a minute or more while the stream
   // is already back at the end, where the player starts (see tailHasAds)
   const titles = (d.fragments ?? []).map((f) => (typeof f.title === "string" ? f.title.trim() : ""));
@@ -568,9 +568,10 @@ function applyBlocking(on: boolean) {
 
 let savedMuted = false;
 
-/** Whether the newest 3 pieces' titles are an ad (null: they have no titles). */
+/** Whether the newest pieces' titles are an ad (null: they have no titles). The newest 6, as
+ *  the player starts 3 pieces back from the end: all of what it plays first must be the stream. */
 function newestAreAds(titles: string[]): boolean | null {
-  const newest = titles.slice(-3);
+  const newest = titles.slice(-6);
   if (!newest.some((t) => t !== "")) return null;
   return newest.some((t) => t !== "" && !/^live/i.test(t));
 }
@@ -852,7 +853,8 @@ function play(url: string) {
       if (!pre || (pre.settled && Date.now() - pre.at > 20_000)) void findBackup(session);
       session.attempt += 1;
       session.status = status("warn", "Switching proxy", "Ad detected, trying the next server");
-      setBlocking(false);
+      // covered while switching (this playlist has the ad)
+      if (!session.blocking) applyBlocking(true);
       renderBar();
       void resolve();
     } else if (!session.fragTitles) {
@@ -862,12 +864,19 @@ function play(url: string) {
   });
   // hidden exactly while an ad piece plays: Twitch titles its pieces "live", ads otherwise
   // ("Amazon|…"), so the stream shows the moment the ad break ends
+  // (also on the ad-free copy and before the last server: an ad piece that plays is never shown)
   hls.on(Hls.Events.FRAG_CHANGED, (_event, data) => {
-    if (current !== session || session.platform !== "twitch" || !session.last || session.onBackup) return;
+    if (current !== session || session.platform !== "twitch") return;
     const title = (data.frag as { title?: string | null }).title ?? "";
     if (!title) return;
     session.fragTitles = true;
-    setBlocking(!/^live/i.test(title));
+    const ad = !/^live/i.test(title);
+    if (session.onBackup) {
+      // the copy plays an ad piece: covered (its playlist check then looks for another copy)
+      if (ad !== Boolean(session.blocking)) applyBlocking(ad);
+      return;
+    }
+    setBlocking(ad);
   });
   hls.on(Hls.Events.ERROR, (_event, data) => {
     if (current !== session || !data.fatal) return;

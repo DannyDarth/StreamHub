@@ -58,7 +58,7 @@ impl Route {
 }
 
 /// Whether what plays next in a media playlist is an ad. Twitch titles its pieces "live" and ads
-/// otherwise ("Amazon|…", "DCM|…"), so the newest 3 pieces decide: after an ad break the ad's
+/// otherwise ("Amazon|…", "DCM|…"), so the newest 6 pieces decide: after an ad break the ad's
 /// pieces (and its markers) stay at the top of the playlist for a minute or more while the stream
 /// is already back at the end, where players start. Without titles, Twitch's ad markers decide.
 pub fn has_ads(playlist: &str) -> bool {
@@ -67,7 +67,8 @@ pub fn has_ads(playlist: &str) -> bool {
         .filter_map(|l| l.strip_prefix("#EXTINF:"))
         .map(|rest| rest.split_once(',').map(|(_, t)| t.trim()).unwrap_or(""))
         .collect();
-    let newest = &titles[titles.len().saturating_sub(3)..];
+    // the newest 6: players start 3 pieces back from the end
+    let newest = &titles[titles.len().saturating_sub(6)..];
     if newest.iter().any(|t| !t.is_empty()) {
         return newest.iter().any(|t| ad_title(t));
     }
@@ -781,6 +782,11 @@ https://cdn/audio.m3u8\n";
         }
         assert!(has_ads(&p));
         for i in 0..3 {
+            p.push_str(&format!("#EXTINF:2.000,live\nlive{i}.ts\n"));
+        }
+        // the player would still start on ad pieces
+        assert!(has_ads(&p));
+        for i in 3..6 {
             p.push_str(&format!("#EXTINF:2.000,live\nlive{i}.ts\n"));
         }
         assert!(!has_ads(&p));
