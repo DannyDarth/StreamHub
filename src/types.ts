@@ -46,6 +46,8 @@ export interface Settings {
   notifyInApp: boolean;
   /** How long they stay: "5" | "8" | "15" | "30" seconds, "0" until closed. */
   notifySeconds: string;
+  /** Where they show: "screen" (floating, on top of everything), "app" or "windows". */
+  notifyWhere: string;
   chatEnabled: boolean;
   chatProvider: ChatProvider;
   chatAutoOpen: boolean;

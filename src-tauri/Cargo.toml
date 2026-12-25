@@ -30,6 +30,10 @@ sha2 = "0.10"
 # Brave's ad-blocking engine (as in the Brave browser), for StreamHub's YouTube pages
 adblock = "0.13"
 
+[target.'cfg(windows)'.dependencies]
+# the floating notifications are shown without taking the focus (toast_window.rs)
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
 [profile.release]
 codegen-units = 1
 lto = true

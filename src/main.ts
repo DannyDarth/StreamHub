@@ -136,8 +136,16 @@ interface LiveItem {
 /** Whether a notification inside StreamHub would be seen: the window is open and in front (not in
  * the tray, minimized or behind another window) and no page of another site (YouTube's video page,
  * Crunchyroll) covers its corner. */
+/** Settings → Notifications → Where: "screen" (a floating card on top of everything), "app"
+ *  (inside StreamHub's window) or "windows" (Windows' notifications). */
+function notifyWhere(): "screen" | "app" | "windows" {
+  const w = state.settings.notifyWhere;
+  if (w === "screen" || w === "app" || w === "windows") return w;
+  return state.settings.notifyInApp === false ? "windows" : "screen";
+}
+
 async function inAppNoticeSeen(): Promise<{ seen: boolean; why: string }> {
-  if (state.settings.notifyInApp === false) return { seen: false, why: "StreamHub notifications are off" };
+  if (notifyWhere() !== "app") return { seen: false, why: "set to Windows notifications" };
   if (document.visibilityState === "hidden") return { seen: false, why: "StreamHub was hidden" };
   try {
     const win = getCurrentWindow();
@@ -171,12 +179,25 @@ async function notifyNew(items: LiveItem[], before: Set<string> | null, site: st
 
   const names = fresh.map((i) => i.name).join(", ");
   // StreamHub open: its own notifications in the corner; in the tray: Windows' (below)
+  const items = fresh.map((i) => ({ platform: i.platform, channel: i.channel, name: i.name, title: i.title, game: i.game, avatar: i.avatar }));
+  const seconds = Number(state.settings.notifySeconds ?? "8");
+  // Settings → Notifications → Where: in the screen's corner on top of everything (the default)
+  if (notifyWhere() === "screen") {
+    try {
+      await invoke("toast_show", { payload: { items, seconds } });
+      noteNotice(`${names} went live (shown in the corner of your screen)`);
+      return live;
+    } catch (e) {
+      console.info("Floating notification failed:", String(e));
+      // Windows' instead (below)
+    }
+  }
   const where = await inAppNoticeSeen();
   if (where.seen) {
     noteNotice(`${names} went live (shown in StreamHub)`);
     toasts.show(
-      fresh.map((i) => ({ platform: i.platform, channel: i.channel, name: i.name, title: i.title, game: i.game, avatar: i.avatar })),
-      Number(state.settings.notifySeconds ?? "8"),
+      items,
+      seconds,
       (t) => void watch(t.platform, t.channel),
       () => {
         state.view = "home";
@@ -580,7 +601,7 @@ function updateSettings(patch: Partial<Settings>) {
   if (patch.crCloseHidden !== undefined) void invoke("cr_close_when_hidden", { on: patch.crCloseHidden });
 }
 
-function select<K extends "theme" | "buffer" | "streamLanguage" | "chatProvider" | "playIn" | "audioLanguage" | "miniPlayer" | "notifySeconds">(
+function select<K extends "theme" | "buffer" | "streamLanguage" | "chatProvider" | "playIn" | "audioLanguage" | "miniPlayer" | "notifySeconds" | "notifyWhere">(
   label: string,
   key: K,
   options: readonly (readonly [string, string])[],
@@ -1733,13 +1754,18 @@ function settingsView(): HTMLElement {
           h("h2", {}, "Notifications"),
           checkbox("Live notifications", "Notify me when a Twitch channel I follow or one of my Kick channels goes live.", "notifications"),
           s.notifications
-            ? checkbox(
-                "Show them inside StreamHub",
-                "A small card slides in at the bottom-right corner of StreamHub, with Watch to open the stream. While StreamHub is in the tray or minimized (or YouTube or Crunchyroll covers the corner), Windows notifications are used instead.",
-                "notifyInApp",
+            ? select(
+                "Where they show",
+                "notifyWhere",
+                [
+                  ["screen", "Corner of the screen, on top of everything"],
+                  ["app", "Inside StreamHub (Windows' when it's not in front)"],
+                  ["windows", "Windows notifications"],
+                ],
+                "On top of everything: a small card slides in at the bottom-right of your screen, over games, YouTube, Crunchyroll or anything else, even with StreamHub in the tray. Watch brings StreamHub forward and opens the stream.",
               )
             : null,
-          s.notifications && s.notifyInApp !== false
+          s.notifications && notifyWhere() !== "windows"
             ? select(
                 "Keep them on screen for",
                 "notifySeconds",
@@ -1753,20 +1779,19 @@ function settingsView(): HTMLElement {
                 "Pointing at one pauses its timer.",
               )
             : null,
-          s.notifications && s.notifyInApp !== false
+          s.notifications && notifyWhere() !== "windows"
             ? h(
                 "div",
                 { class: "row" },
                 h(
                   "button",
                   {
-                    onclick: () =>
-                      toasts.show(
-                        [{ platform: "twitch", channel: "", name: "Test notification", title: "This is how a channel going live shows up", game: "Just Chatting" }],
-                        Number(state.settings.notifySeconds ?? "8"),
-                        () => {},
-                        () => {},
-                      ),
+                    onclick: () => {
+                      const sample = [{ platform: "twitch" as const, channel: "", name: "Test notification", title: "This is how a channel going live shows up", game: "Just Chatting" }];
+                      const seconds = Number(state.settings.notifySeconds ?? "8");
+                      if (notifyWhere() === "screen") void invoke("toast_show", { payload: { items: sample, seconds } }).catch((e) => (state.error = String(e)));
+                      else toasts.show(sample, seconds, () => {}, () => {});
+                    },
                   },
                   "Show a test notification",
                 ),
@@ -2167,6 +2192,15 @@ window.setInterval(() => {
   void refresh();
   void refreshKick();
 }, REFRESH_MS);
+// Watch / "+N more" on a floating notification (toast_window.rs brought StreamHub forward)
+void listen<{ kind: string; platform?: "twitch" | "kick"; channel?: string }>("toast-action", (e) => {
+  const a = e.payload;
+  if (a.kind === "watch" && a.platform && a.channel) void watch(a.platform, a.channel);
+  else if (a.kind === "more") {
+    state.view = "home";
+    render();
+  }
+});
 void listen("youtube-login-closed", async () => {
   state.message = "";
   yt.clearCache();

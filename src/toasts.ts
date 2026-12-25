@@ -19,7 +19,7 @@ let box: HTMLElement | null = null;
 let more: HTMLElement | null = null;
 let extra = 0;
 
-function container(): HTMLElement {
+export function container(): HTMLElement {
   if (box && document.body.contains(box)) return box;
   box = document.createElement("div");
   box.className = "toasts";

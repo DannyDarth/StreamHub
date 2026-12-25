@@ -13,6 +13,7 @@ export default defineConfig({
       input: {
         main: resolve(import.meta.dirname, "index.html"),
         badge: resolve(import.meta.dirname, "badge.html"),
+        toasts: resolve(import.meta.dirname, "toasts.html"),
       },
     },
   },
