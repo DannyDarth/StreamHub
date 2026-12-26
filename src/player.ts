@@ -121,10 +121,24 @@ export function init(context: PlayerCtx): void {
   }
   savedMuted = video.muted;
   video.addEventListener("volumechange", () => {
-    if (current?.blocking) return;
-    savedMuted = video.muted;
+    // StreamHub's own muting (an ad break's cover) isn't your choice
+    if (ownMute) {
+      ownMute = false;
+      return;
+    }
+    if (current?.blocking) {
+      // while an ad break is covered the video stays muted; pressing mute (which unmutes it)
+      // switches what happens when the stream is back, and the ad stays silent
+      if (!video.muted) {
+        savedMuted = !savedMuted;
+        setMuted(true);
+        setNotice(savedMuted ? "Ad break: the stream comes back muted" : "Ad break: the sound comes back with the stream");
+      }
+    } else {
+      savedMuted = video.muted;
+    }
     try {
-      localStorage.setItem(VOLUME_KEY, JSON.stringify({ volume: video.volume, muted: video.muted }));
+      localStorage.setItem(VOLUME_KEY, JSON.stringify({ volume: video.volume, muted: savedMuted }));
     } catch {
       // storage unavailable
     }
@@ -552,11 +566,20 @@ function setBlocking(on: boolean) {
   if (on && current?.platform === "twitch" && !current.onBackup) void playBackup(current);
 }
 
+/** Set when StreamHub (not you) mutes or unmutes the video, until its volumechange event. */
+let ownMute = false;
+
+function setMuted(on: boolean) {
+  if (video.muted === on) return;
+  ownMute = true;
+  video.muted = on;
+}
+
 function applyBlocking(on: boolean) {
   if (!current) return;
   current.blocking = on;
   host.classList.toggle("blocking", on);
-  video.muted = on ? true : savedMuted;
+  setMuted(on ? true : savedMuted);
   if (on) {
     current.status = status("warn", "Ad blocked", "Hidden and muted until the stream is back");
     setNotice("Ad break: hidden until the stream is back");
@@ -937,7 +960,7 @@ function close(error: string | null) {
   destroyPlayer();
   if (fullscreen) void setFullscreen(false);
   host.classList.remove("blocking");
-  if (current.blocking) video.muted = savedMuted;
+  if (current.blocking) setMuted(savedMuted);
   current = null;
   video.removeAttribute("src");
   video.load();
