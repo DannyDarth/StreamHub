@@ -576,7 +576,8 @@ function setMuted(on: boolean) {
 }
 
 function applyBlocking(on: boolean) {
-  if (!current) return;
+  // only Twitch has ad breaks: a Twitch stream's leftover work can't mute or cover another stream
+  if (!current || (on && current.platform !== "twitch")) return;
   current.blocking = on;
   host.classList.toggle("blocking", on);
   setMuted(on ? true : savedMuted);
