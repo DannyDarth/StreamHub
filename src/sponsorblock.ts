@@ -70,7 +70,9 @@ export async function segments(videoId: string, actions: Record<string, SbAction
   const cacheKey = CACHE_PREFIX + videoId;
   try {
     const cached = JSON.parse(localStorage.getItem(cacheKey) ?? "null") as { at: number; data: ApiSegment[] } | null;
-    if (cached && Date.now() - cached.at < CACHE_HOURS * 3600_000) return tidy(cached.data, wanted);
+    // a video with none is asked again after 15 minutes (segments get added after it's out)
+    const keep = cached && cached.data.length ? CACHE_HOURS * 3600_000 : 15 * 60_000;
+    if (cached && Date.now() - cached.at < keep) return tidy(cached.data, wanted);
   } catch {
     // no cache
   }

@@ -2,6 +2,7 @@ mod adblock;
 mod adblocker;
 mod auth;
 mod badge;
+mod toast_window;
 mod chat;
 mod crunchyroll;
 mod fastplay;
@@ -88,6 +89,10 @@ pub fn run() {
             streamlink::stop,
             streamlink::streamlink_info,
             badge::badge_hide,
+            toast_window::toast_show,
+            toast_window::toast_ready,
+            toast_window::toast_fit,
+            toast_window::toast_action,
             kick::kick_channels,
             kick::kick_browse,
             kick::kick_account,

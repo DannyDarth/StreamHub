@@ -73,7 +73,7 @@ async function sendSegments(id: string) {
   try {
     segments = await sponsorblock.segments(id, actions);
   } catch {
-    return;
+    // SponsorBlock didn't answer: none (so the video doesn't wait for them)
   }
   const payload = JSON.stringify({
     id,
@@ -85,9 +85,10 @@ async function sendSegments(id: string) {
       color: sponsorblock.CATEGORIES.find((c) => c.id === s.category)?.color ?? "#00d400",
     })),
   });
-  for (let i = 0; i < 12 && current?.id === id; i++) {
+  // often at first (the video waits for them, see watch_page.rs), then now and then
+  for (let i = 0; i < 20 && current?.id === id; i++) {
     void invoke("yw_segments", { segments: payload }).catch(() => {});
-    await new Promise((r) => setTimeout(r, 2500));
+    await new Promise((r) => setTimeout(r, i < 10 ? 300 : 2500));
   }
 }
 

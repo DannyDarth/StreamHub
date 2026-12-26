@@ -144,6 +144,35 @@ const SCRIPT: &str = r##"
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (toast.style.opacity = "0"), 1800);
   };
+  // a new video waits (paused at its start, at most 3 s) until its segments are known, so a
+  // segment at the very start (a sponsor read) is skipped instead of playing first
+  let waitId = null;
+  let waitStart = 0;
+  let held = false;
+  setInterval(() => {
+    const video = mainVideo();
+    const id = videoId();
+    if (!video || !id) return;
+    if (waitId !== id) {
+      waitId = id;
+      waitStart = Date.now();
+      held = false;
+    }
+    const s = window.__shSegments;
+    const known = s && s.id === id;
+    if (known || window.__shHidden || Date.now() - waitStart > 3000) {
+      if (held) {
+        held = false;
+        if (!window.__shHidden) video.play().catch(() => {});
+      }
+      return;
+    }
+    const player = mainPlayer();
+    if (!video.paused && video.currentTime < 5 && !(player && player.classList.contains("ad-showing"))) {
+      video.pause();
+      held = true;
+    }
+  }, 100);
   setInterval(() => {
     const s = window.__shSegments;
     const video = mainVideo();
@@ -397,6 +426,10 @@ fn make(app: &AppHandle, url: Url, brave: &str) -> Result<(), String> {
         .background_color(tauri::window::Color(14, 14, 20, 255))
         .on_page_load(|page, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                // a page that loaded anew has lost the segments sent to it: again, straight away
+                if let Some(js) = SEGMENTS.lock().unwrap().clone() {
+                    let _ = page.eval(&js);
+                }
                 LOADED.store(true, std::sync::atomic::Ordering::SeqCst);
                 place(&page);
             }
@@ -535,12 +568,17 @@ pub async fn yw_hide(app: AppHandle, close: Option<bool>) -> Result<(), String> 
     Ok(())
 }
 
+/// The last segments sent, given again to a page that loads anew.
+static SEGMENTS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 /// The SponsorBlock segments for a video (`{ id, segments: [{ start, end, action, name }] }`).
 #[tauri::command]
 pub async fn yw_segments(app: AppHandle, segments: String) -> Result<(), String> {
     let value: serde_json::Value = serde_json::from_str(&segments).map_err(|e| e.to_string())?;
+    let js = format!("window.__shSegments = {value};");
+    *SEGMENTS.lock().unwrap() = Some(js.clone());
     if let Some(page) = app.get_webview(LABEL) {
-        let _ = page.eval(&format!("window.__shSegments = {value};"));
+        let _ = page.eval(&js);
     }
     Ok(())
 }
