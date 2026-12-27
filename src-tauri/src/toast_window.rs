@@ -10,7 +10,11 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const LABEL: &str = "toasts";
-const WIDTH: f64 = 392.0;
+/// The cards' width: the window is just the cards (no clear margin around them that would take
+/// the mouse from what's under it, such as a video's controls in that corner).
+const WIDTH: f64 = 360.0;
+/// Space between the cards and the screen's edges.
+const MARGIN: f64 = 16.0;
 
 /// The page has loaded and listens for cards.
 static READY: AtomicBool = AtomicBool::new(false);
@@ -56,16 +60,17 @@ pub fn toast_ready() {
     READY.store(true, Ordering::SeqCst);
 }
 
-/// The cards' height (CSS px; 0: none left): the window takes their size in the corner of the
-/// screen StreamHub is on, shown without taking the focus, or hides.
+/// The cards' height (CSS px; 0: none left) and places (CSS px, in the window): the window
+/// takes their size in the corner of the screen StreamHub is on, shown without taking the focus,
+/// or hides.
 #[tauri::command]
-pub async fn toast_fit(app: AppHandle, height: f64) -> Result<(), String> {
+pub async fn toast_fit(app: AppHandle, height: f64, rects: Option<Vec<[f64; 4]>>) -> Result<(), String> {
     let Some(window) = app.get_webview_window(LABEL) else {
         return Ok(());
     };
     let shown = SHOWN.fetch_add(1, Ordering::SeqCst) + 1;
     if height <= 0.0 {
-        let _ = window.hide();
+        conceal(&window);
         // closed a minute later if nothing shows meanwhile (its memory freed)
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -84,13 +89,24 @@ pub async fn toast_fit(app: AppHandle, height: f64) -> Result<(), String> {
         .and_then(|m| m.current_monitor().ok().flatten())
         .or_else(|| window.primary_monitor().ok().flatten())
         .ok_or("no screen")?;
-    let scale = monitor.scale_factor();
     let work = monitor.work_area();
-    let w = (WIDTH * scale).round() as i32;
-    let h = (height.min(900.0) * scale).round() as i32;
-    let x = work.position.x + work.size.width as i32 - w;
-    let y = work.position.y + work.size.height as i32 - h;
-    place(&window, x, y, w, h);
+    let _ = rects;
+    // twice: the first move takes the window to that screen (whose scaling may differ); then its
+    // size is set from the window's own scaling and the room its frame takes, so the cards fit
+    // exactly (a size from the screen's scaling alone cut their top off)
+    for _ in 0..2 {
+        let scale = window.scale_factor().unwrap_or_else(|_| monitor.scale_factor());
+        let (frame_w, frame_h) = match (window.outer_size(), window.inner_size()) {
+            (Ok(o), Ok(i)) => (o.width.saturating_sub(i.width) as i32, o.height.saturating_sub(i.height) as i32),
+            _ => (0, 0),
+        };
+        let w = (WIDTH * scale).ceil() as i32 + frame_w;
+        let h = (height.min(900.0) * scale).ceil() as i32 + frame_h;
+        let margin = (MARGIN * scale).round() as i32;
+        let x = work.position.x + work.size.width as i32 - w - margin;
+        let y = work.position.y + work.size.height as i32 - h - margin;
+        place(&window, x, y, w, h);
+    }
     Ok(())
 }
 
@@ -100,10 +116,28 @@ fn place(window: &tauri::WebviewWindow, x: i32, y: i32, w: i32, h: i32) {
         SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
     };
     let Ok(hwnd) = window.hwnd() else { return };
-    // on top, shown, without taking the focus from what you're doing
+    let hwnd = hwnd.0 as _;
     unsafe {
-        SetWindowPos(hwnd.0 as _, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        // on top, without taking the focus from what you're doing
+        SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
+}
+
+/// Hidden the same way it's shown (Windows' own calls, not Tauri's: mixing them left the page
+/// inside undrawn the next time, an empty window that still took the mouse).
+#[cfg(windows)]
+fn conceal(window: &tauri::WebviewWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+    if let Ok(hwnd) = window.hwnd() {
+        unsafe {
+            ShowWindow(hwnd.0 as _, SW_HIDE);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn conceal(window: &tauri::WebviewWindow) {
+    let _ = window.hide();
 }
 
 #[cfg(not(windows))]
