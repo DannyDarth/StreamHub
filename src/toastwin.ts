@@ -16,6 +16,8 @@ function fit() {
 }
 
 new ResizeObserver(fit).observe(box);
+// the window's size settles after a move to a screen with other scaling: fit again
+window.addEventListener("resize", () => window.setTimeout(fit, 50));
 new MutationObserver(fit).observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
 
 void listen<{ items: toasts.LiveToast[]; seconds: number }>("toast-show", (e) => {

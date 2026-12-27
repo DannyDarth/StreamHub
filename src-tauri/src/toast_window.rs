@@ -89,15 +89,24 @@ pub async fn toast_fit(app: AppHandle, height: f64, rects: Option<Vec<[f64; 4]>>
         .and_then(|m| m.current_monitor().ok().flatten())
         .or_else(|| window.primary_monitor().ok().flatten())
         .ok_or("no screen")?;
-    let scale = monitor.scale_factor();
     let work = monitor.work_area();
-    let w = (WIDTH * scale).round() as i32;
-    let h = (height.min(900.0) * scale).round() as i32;
-    let margin = (MARGIN * scale).round() as i32;
-    let x = work.position.x + work.size.width as i32 - w - margin;
-    let y = work.position.y + work.size.height as i32 - h - margin;
     let _ = rects;
-    place(&window, x, y, w, h);
+    // twice: the first move takes the window to that screen (whose scaling may differ); then its
+    // size is set from the window's own scaling and the room its frame takes, so the cards fit
+    // exactly (a size from the screen's scaling alone cut their top off)
+    for _ in 0..2 {
+        let scale = window.scale_factor().unwrap_or_else(|_| monitor.scale_factor());
+        let (frame_w, frame_h) = match (window.outer_size(), window.inner_size()) {
+            (Ok(o), Ok(i)) => (o.width.saturating_sub(i.width) as i32, o.height.saturating_sub(i.height) as i32),
+            _ => (0, 0),
+        };
+        let w = (WIDTH * scale).ceil() as i32 + frame_w;
+        let h = (height.min(900.0) * scale).ceil() as i32 + frame_h;
+        let margin = (MARGIN * scale).round() as i32;
+        let x = work.position.x + work.size.width as i32 - w - margin;
+        let y = work.position.y + work.size.height as i32 - h - margin;
+        place(&window, x, y, w, h);
+    }
     Ok(())
 }
 
