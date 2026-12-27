@@ -5,10 +5,19 @@
     <title>StreamHub notifications</title>
     <link rel="stylesheet" href="/src/styles.css" />
     <style>
-      html, body { background: transparent !important; margin: 0; overflow: hidden; height: auto; }
-      /* the window is just the cards: no margin around them, and no shadow (it would be cut off) */
-      .toasts { position: static; width: 100%; max-width: none; box-sizing: border-box; padding: 0; }
-      .toast { box-shadow: none; }
+      html, body { background: transparent !important; margin: 0 !important; overflow: hidden; height: auto; }
+      /* the window is just the cards: no margin around them, and no shadow (it would be cut off).
+         !important: the app's stylesheet is put after this in the built page, and its rules for
+         the cards inside StreamHub (fixed 20 px from the corner, 40 px narrower) won otherwise */
+      html body .toasts {
+        position: static !important;
+        inset: auto !important;
+        width: 100% !important;
+        max-width: none !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      html body .toast { box-shadow: none !important; }
     </style>
   </head>
   <body>
