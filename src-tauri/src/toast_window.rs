@@ -10,7 +10,11 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const LABEL: &str = "toasts";
-const WIDTH: f64 = 392.0;
+/// The cards' width: the window is just the cards (no clear margin around them that would take
+/// the mouse from what's under it, such as a video's controls in that corner).
+const WIDTH: f64 = 360.0;
+/// Space between the cards and the screen's edges.
+const MARGIN: f64 = 16.0;
 
 /// The page has loaded and listens for cards.
 static READY: AtomicBool = AtomicBool::new(false);
@@ -89,27 +93,16 @@ pub async fn toast_fit(app: AppHandle, height: f64, rects: Option<Vec<[f64; 4]>>
     let work = monitor.work_area();
     let w = (WIDTH * scale).round() as i32;
     let h = (height.min(900.0) * scale).round() as i32;
-    let x = work.position.x + work.size.width as i32 - w;
-    let y = work.position.y + work.size.height as i32 - h;
-    let cards: Vec<[i32; 4]> = rects
-        .unwrap_or_default()
-        .into_iter()
-        .map(|r| {
-            [
-                (r[0] * scale).floor() as i32,
-                (r[1] * scale).floor() as i32,
-                ((r[0] + r[2]) * scale).ceil() as i32,
-                ((r[1] + r[3]) * scale).ceil() as i32,
-            ]
-        })
-        .collect();
-    place(&window, x, y, w, h, &cards);
+    let margin = (MARGIN * scale).round() as i32;
+    let x = work.position.x + work.size.width as i32 - w - margin;
+    let y = work.position.y + work.size.height as i32 - h - margin;
+    let _ = rects;
+    place(&window, x, y, w, h);
     Ok(())
 }
 
 #[cfg(windows)]
-fn place(window: &tauri::WebviewWindow, x: i32, y: i32, w: i32, h: i32, cards: &[[i32; 4]]) {
-    use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
+fn place(window: &tauri::WebviewWindow, x: i32, y: i32, w: i32, h: i32) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
     };
@@ -118,20 +111,6 @@ fn place(window: &tauri::WebviewWindow, x: i32, y: i32, w: i32, h: i32, cards: &
     unsafe {
         // on top, without taking the focus from what you're doing
         SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        // the window is only where its cards are (a little around them, for their shadow): the
-        // clear parts around and between them aren't part of it, so the mouse goes to what's
-        // under them (a video's controls in that corner)
-        if !cards.is_empty() {
-            const AROUND: i32 = 6;
-            let region = CreateRectRgn(0, 0, 0, 0);
-            for c in cards {
-                let card = CreateRectRgn(c[0] - AROUND, c[1] - AROUND, c[2] + AROUND, c[3] + AROUND);
-                CombineRgn(region, region, card, RGN_OR);
-                DeleteObject(card);
-            }
-            // Windows keeps the region (it isn't deleted here)
-            SetWindowRgn(hwnd, region, 1);
-        }
     }
 }
 
@@ -153,7 +132,7 @@ fn conceal(window: &tauri::WebviewWindow) {
 }
 
 #[cfg(not(windows))]
-fn place(window: &tauri::WebviewWindow, x: i32, y: i32, w: i32, h: i32, _cards: &[[i32; 4]]) {
+fn place(window: &tauri::WebviewWindow, x: i32, y: i32, w: i32, h: i32) {
     let _ = window.set_size(tauri::PhysicalSize::new(w as u32, h as u32));
     let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
     let _ = window.show();

@@ -6,7 +6,9 @@
     <link rel="stylesheet" href="/src/styles.css" />
     <style>
       html, body { background: transparent !important; margin: 0; overflow: hidden; }
-      .toasts { position: static; width: 100%; max-width: none; box-sizing: border-box; padding: 16px 16px 20px; }
+      /* the window is just the cards: no margin around them, and no shadow (it would be cut off) */
+      .toasts { position: static; width: 100%; max-width: none; box-sizing: border-box; padding: 0; }
+      .toast { box-shadow: none; }
     </style>
   </head>
   <body>
