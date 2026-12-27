@@ -27,4 +27,7 @@ void listen<{ items: toasts.LiveToast[]; seconds: number }>("toast-show", (e) =>
     () => void invoke("toast_action", { action: { kind: "more" } }),
   );
   fit();
+  // again once the new card is laid out and drawn
+  requestAnimationFrame(() => fit());
+  window.setTimeout(fit, 300);
 }).then(() => invoke("toast_ready"));

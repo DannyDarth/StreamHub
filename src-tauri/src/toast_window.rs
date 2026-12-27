@@ -56,45 +56,6 @@ pub fn toast_ready() {
     READY.store(true, Ordering::SeqCst);
 }
 
-/// Where the cards are in the window (physical px): only there does the window take the mouse.
-static CARDS: std::sync::Mutex<Vec<[f64; 4]>> = std::sync::Mutex::new(Vec::new());
-static WATCHING: AtomicBool = AtomicBool::new(false);
-
-/// While the window shows: the mouse goes through it except over a card, so its clear parts
-/// never get in the way of what's under them (a video's controls in that corner).
-fn watch_mouse(app: &AppHandle) {
-    if WATCHING.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let mut through: Option<bool> = None;
-        loop {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            let Some(window) = app.get_webview_window(LABEL) else { break };
-            if !window.is_visible().unwrap_or(false) {
-                break;
-            }
-            let over = match (app.cursor_position(), window.outer_position()) {
-                (Ok(c), Ok(p)) => {
-                    let (x, y) = (c.x - p.x as f64, c.y - p.y as f64);
-                    CARDS
-                        .lock()
-                        .unwrap()
-                        .iter()
-                        .any(|r| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3])
-                }
-                _ => true,
-            };
-            if through != Some(!over) {
-                let _ = window.set_ignore_cursor_events(!over);
-                through = Some(!over);
-            }
-        }
-        WATCHING.store(false, Ordering::SeqCst);
-    });
-}
-
 /// The cards' height (CSS px; 0: none left) and places (CSS px, in the window): the window
 /// takes their size in the corner of the screen StreamHub is on, shown without taking the focus,
 /// or hides.
@@ -105,7 +66,7 @@ pub async fn toast_fit(app: AppHandle, height: f64, rects: Option<Vec<[f64; 4]>>
     };
     let shown = SHOWN.fetch_add(1, Ordering::SeqCst) + 1;
     if height <= 0.0 {
-        let _ = window.hide();
+        conceal(&window);
         // closed a minute later if nothing shows meanwhile (its memory freed)
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -130,30 +91,69 @@ pub async fn toast_fit(app: AppHandle, height: f64, rects: Option<Vec<[f64; 4]>>
     let h = (height.min(900.0) * scale).round() as i32;
     let x = work.position.x + work.size.width as i32 - w;
     let y = work.position.y + work.size.height as i32 - h;
-    *CARDS.lock().unwrap() = rects
+    let cards: Vec<[i32; 4]> = rects
         .unwrap_or_default()
         .into_iter()
-        .map(|r| [r[0] * scale, r[1] * scale, r[2] * scale, r[3] * scale])
+        .map(|r| {
+            [
+                (r[0] * scale).floor() as i32,
+                (r[1] * scale).floor() as i32,
+                ((r[0] + r[2]) * scale).ceil() as i32,
+                ((r[1] + r[3]) * scale).ceil() as i32,
+            ]
+        })
         .collect();
-    place(&window, x, y, w, h);
-    watch_mouse(&app);
+    place(&window, x, y, w, h, &cards);
     Ok(())
 }
 
 #[cfg(windows)]
-fn place(window: &tauri::WebviewWindow, x: i32, y: i32, w: i32, h: i32) {
+fn place(window: &tauri::WebviewWindow, x: i32, y: i32, w: i32, h: i32, cards: &[[i32; 4]]) {
+    use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_OR};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+        SetWindowPos, SetWindowRgn, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
     };
     let Ok(hwnd) = window.hwnd() else { return };
-    // on top, shown, without taking the focus from what you're doing
+    let hwnd = hwnd.0 as _;
     unsafe {
-        SetWindowPos(hwnd.0 as _, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        // on top, without taking the focus from what you're doing
+        SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        // the window is only where its cards are (a little around them, for their shadow): the
+        // clear parts around and between them aren't part of it, so the mouse goes to what's
+        // under them (a video's controls in that corner)
+        if !cards.is_empty() {
+            const AROUND: i32 = 6;
+            let region = CreateRectRgn(0, 0, 0, 0);
+            for c in cards {
+                let card = CreateRectRgn(c[0] - AROUND, c[1] - AROUND, c[2] + AROUND, c[3] + AROUND);
+                CombineRgn(region, region, card, RGN_OR);
+                DeleteObject(card);
+            }
+            // Windows keeps the region (it isn't deleted here)
+            SetWindowRgn(hwnd, region, 1);
+        }
+    }
+}
+
+/// Hidden the same way it's shown (Windows' own calls, not Tauri's: mixing them left the page
+/// inside undrawn the next time, an empty window that still took the mouse).
+#[cfg(windows)]
+fn conceal(window: &tauri::WebviewWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+    if let Ok(hwnd) = window.hwnd() {
+        unsafe {
+            ShowWindow(hwnd.0 as _, SW_HIDE);
+        }
     }
 }
 
 #[cfg(not(windows))]
-fn place(window: &tauri::WebviewWindow, x: i32, y: i32, w: i32, h: i32) {
+fn conceal(window: &tauri::WebviewWindow) {
+    let _ = window.hide();
+}
+
+#[cfg(not(windows))]
+fn place(window: &tauri::WebviewWindow, x: i32, y: i32, w: i32, h: i32, _cards: &[[i32; 4]]) {
     let _ = window.set_size(tauri::PhysicalSize::new(w as u32, h as u32));
     let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
     let _ = window.show();
