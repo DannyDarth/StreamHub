@@ -8,11 +8,10 @@ const box = toasts.container();
 
 function fit() {
   const cards = [...box.querySelectorAll<HTMLElement>(".toast")];
-  // the cards' places: only they take the mouse, the rest of the window lets it through
-  const rects = cards.map((c) => {
-    const r = c.getBoundingClientRect();
-    return [r.left, r.top, r.width, r.height];
-  });
+  // the cards' places: only they take the mouse, the rest of the window lets it through. Where
+  // they're laid out, not where their slide-in animation has them right now (off to the right
+  // at first, which cut the window to nothing once they'd slid in)
+  const rects = cards.map((c) => [c.offsetLeft, c.offsetTop, c.offsetWidth, c.offsetHeight]);
   void invoke("toast_fit", { height: cards.length ? Math.ceil(box.getBoundingClientRect().height) : 0, rects }).catch(() => {});
 }
 
@@ -27,7 +26,7 @@ void listen<{ items: toasts.LiveToast[]; seconds: number }>("toast-show", (e) =>
     () => void invoke("toast_action", { action: { kind: "more" } }),
   );
   fit();
-  // again once the new card is laid out and drawn
+  // again once the new card is laid out and drawn, and when it has slid in
   requestAnimationFrame(() => fit());
-  window.setTimeout(fit, 300);
+  window.setTimeout(fit, 600);
 }).then(() => invoke("toast_ready"));
