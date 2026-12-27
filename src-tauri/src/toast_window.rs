@@ -109,9 +109,9 @@ pub async fn toast_fit(app: AppHandle, height: f64, rects: Option<Vec<[f64; 4]>>
 
 #[cfg(windows)]
 fn place(window: &tauri::WebviewWindow, x: i32, y: i32, w: i32, h: i32, cards: &[[i32; 4]]) {
-    use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_OR};
+    use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SetWindowPos, SetWindowRgn, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+        SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
     };
     let Ok(hwnd) = window.hwnd() else { return };
     let hwnd = hwnd.0 as _;
