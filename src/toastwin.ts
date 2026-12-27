@@ -7,8 +7,13 @@ import * as toasts from "./toasts";
 const box = toasts.container();
 
 function fit() {
-  const cards = box.querySelectorAll(".toast").length;
-  void invoke("toast_fit", { height: cards ? Math.ceil(box.getBoundingClientRect().height) : 0 }).catch(() => {});
+  const cards = [...box.querySelectorAll<HTMLElement>(".toast")];
+  // the cards' places: only they take the mouse, the rest of the window lets it through
+  const rects = cards.map((c) => {
+    const r = c.getBoundingClientRect();
+    return [r.left, r.top, r.width, r.height];
+  });
+  void invoke("toast_fit", { height: cards.length ? Math.ceil(box.getBoundingClientRect().height) : 0, rects }).catch(() => {});
 }
 
 new ResizeObserver(fit).observe(box);

@@ -56,10 +56,50 @@ pub fn toast_ready() {
     READY.store(true, Ordering::SeqCst);
 }
 
-/// The cards' height (CSS px; 0: none left): the window takes their size in the corner of the
-/// screen StreamHub is on, shown without taking the focus, or hides.
+/// Where the cards are in the window (physical px): only there does the window take the mouse.
+static CARDS: std::sync::Mutex<Vec<[f64; 4]>> = std::sync::Mutex::new(Vec::new());
+static WATCHING: AtomicBool = AtomicBool::new(false);
+
+/// While the window shows: the mouse goes through it except over a card, so its clear parts
+/// never get in the way of what's under them (a video's controls in that corner).
+fn watch_mouse(app: &AppHandle) {
+    if WATCHING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut through: Option<bool> = None;
+        loop {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let Some(window) = app.get_webview_window(LABEL) else { break };
+            if !window.is_visible().unwrap_or(false) {
+                break;
+            }
+            let over = match (app.cursor_position(), window.outer_position()) {
+                (Ok(c), Ok(p)) => {
+                    let (x, y) = (c.x - p.x as f64, c.y - p.y as f64);
+                    CARDS
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|r| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3])
+                }
+                _ => true,
+            };
+            if through != Some(!over) {
+                let _ = window.set_ignore_cursor_events(!over);
+                through = Some(!over);
+            }
+        }
+        WATCHING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// The cards' height (CSS px; 0: none left) and places (CSS px, in the window): the window
+/// takes their size in the corner of the screen StreamHub is on, shown without taking the focus,
+/// or hides.
 #[tauri::command]
-pub async fn toast_fit(app: AppHandle, height: f64) -> Result<(), String> {
+pub async fn toast_fit(app: AppHandle, height: f64, rects: Option<Vec<[f64; 4]>>) -> Result<(), String> {
     let Some(window) = app.get_webview_window(LABEL) else {
         return Ok(());
     };
@@ -90,7 +130,13 @@ pub async fn toast_fit(app: AppHandle, height: f64) -> Result<(), String> {
     let h = (height.min(900.0) * scale).round() as i32;
     let x = work.position.x + work.size.width as i32 - w;
     let y = work.position.y + work.size.height as i32 - h;
+    *CARDS.lock().unwrap() = rects
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| [r[0] * scale, r[1] * scale, r[2] * scale, r[3] * scale])
+        .collect();
     place(&window, x, y, w, h);
+    watch_mouse(&app);
     Ok(())
 }
 
