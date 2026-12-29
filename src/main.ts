@@ -1068,6 +1068,11 @@ function ytSettings(): HTMLElement[] {
       "ytHideAi",
     ),
     checkbox(
+      "Hide news, weather and politics",
+      "Videos whose title or channel is about the news, the weather or politics (news channels, forecasts, storms, elections, politicians, the White House, Congress…) are hidden on Home, Shorts, Subscriptions and search. Matched by words, so now and then something else with one of them in its title is hidden too; a channel you open still shows everything.",
+      "ytHideNews",
+    ),
+    checkbox(
       "English only",
       "Videos and Shorts whose title isn't in English (another alphabet, accented letters, or mostly other languages' words, hashtags included) are hidden on Home, Shorts, Subscriptions and search. Some English titles that are mostly names may be hidden too.",
       "ytShortsEnglish",

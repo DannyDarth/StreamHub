@@ -38,6 +38,7 @@ export const DEFAULTS: Settings = {
   ytComments: true,
   ytHideAi: true,
   ytHiddenWords: "",
+  ytHideNews: true,
   ytShortsEnglish: true,
   ytPlayOnPage: true,
   ytBraveAdblock: true,
