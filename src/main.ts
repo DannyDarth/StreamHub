@@ -18,6 +18,7 @@ import {
 import { AuthError, followedLive, validateToken } from "./twitch";
 import * as prefetch from "./prefetch";
 import * as toasts from "./toasts";
+import * as closeAsk from "./closeask";
 import { loadKickSlugs, parseKickInput, saveKickSlugs } from "./kick";
 import { h } from "./ui";
 import { getVersion } from "@tauri-apps/api/app";
@@ -598,10 +599,11 @@ function updateSettings(patch: Partial<Settings>) {
   if (patch.streamLanguage !== undefined) browse.clearCache();
   if (patch.crPlayInWindow !== undefined) void invoke("cr_episodes_in_window", { on: patch.crPlayInWindow });
   if (patch.testUpdates !== undefined) void checkUpdates();
+  if (patch.closeAction !== undefined) void invoke("set_close_action", { action: patch.closeAction }).catch(() => {});
   if (patch.crCloseHidden !== undefined) void invoke("cr_close_when_hidden", { on: patch.crCloseHidden });
 }
 
-function select<K extends "theme" | "buffer" | "streamLanguage" | "chatProvider" | "playIn" | "audioLanguage" | "miniPlayer" | "notifySeconds" | "notifyWhere">(
+function select<K extends "theme" | "buffer" | "streamLanguage" | "chatProvider" | "playIn" | "audioLanguage" | "miniPlayer" | "notifySeconds" | "notifyWhere" | "closeAction">(
   label: string,
   key: K,
   options: readonly (readonly [string, string])[],
@@ -678,6 +680,8 @@ function crCall(command: string, args: Record<string, unknown> = {}) {
 
 void invoke("cr_episodes_in_window", { on: state.settings.crPlayInWindow ?? false }).catch(() => {});
 void invoke("cr_close_when_hidden", { on: state.settings.crCloseHidden !== false }).catch(() => {});
+void invoke("set_close_action", { action: state.settings.closeAction ?? "ask" }).catch(() => {});
+closeAsk.setUp((choice) => updateSettings({ closeAction: choice }));
 void listen<string>("crunchyroll-error", ({ payload }) => crError(payload));
 
 // Esc in StreamHub's own page (focus left on the bar) leaves Crunchyroll's full screen too
@@ -1752,6 +1756,16 @@ function settingsView(): HTMLElement {
             ["light", "Light"],
             ["system", "Same as Windows"],
           ]),
+          select(
+            "When you close the window",
+            "closeAction",
+            [
+              ["ask", "Ask each time"],
+              ["tray", "Keep running in the tray"],
+              ["quit", "Quit StreamHub"],
+            ],
+            "In the tray, StreamHub keeps sending live notifications and getting updates; open it again from the tray icon. Quitting stops it completely (a downloaded update installs then).",
+          ),
 
           h("h2", {}, "Browse"),
           select("Stream language", "streamLanguage", LANGUAGES, "Top live streams and categories only show streams in this language."),

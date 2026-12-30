@@ -30,6 +30,7 @@ export const DEFAULTS: Settings = {
   checkUpdates: true,
   autoUpdate: true,
   testUpdates: false,
+  closeAction: "ask",
   playIn: "external",
   miniPlayer: "corner",
   sbActions: { ...DEFAULT_ACTIONS },
