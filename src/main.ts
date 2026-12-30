@@ -1992,10 +1992,12 @@ let lastUpdateCheck = 0;
 function updateBanner(): HTMLElement | null {
   const u = state.update;
   if (u && state.updateReady === u.version) {
+    // "Later" hides it until the next version (it still installs when you quit StreamHub)
+    if (localStorage.getItem(DISMISSED_KEY) === `ready:${u.version}`) return null;
     return h(
       "div",
       { class: "banner update" },
-      h("span", {}, h("strong", {}, `${u.test ? "Test build" : "StreamHub"} ${u.version} is ready`), ". It installs when you close StreamHub, or now:"),
+      h("span", {}, h("strong", {}, `${u.test ? "Test build" : "StreamHub"} ${u.version} is ready`), ". It installs when you quit StreamHub (tray → Quit), or now:"),
       h(
         "button",
         {
@@ -2007,6 +2009,17 @@ function updateBanner(): HTMLElement | null {
             }),
         },
         "Restart to update",
+      ),
+      h(
+        "button",
+        {
+          class: "link",
+          onclick: () => {
+            localStorage.setItem(DISMISSED_KEY, `ready:${u.version}`);
+            render();
+          },
+        },
+        "Later",
       ),
     );
   }
