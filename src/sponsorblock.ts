@@ -64,11 +64,12 @@ async function sha256Hex(text: string): Promise<string> {
  * Fast path: SponsorBlock's hash-prefix lookup (the one its own extension uses, well cached), with
  * a short time limit, then the plain lookup; answers are remembered for a few hours.
  */
-export async function segments(videoId: string, actions: Record<string, SbAction>): Promise<Segment[]> {
+export async function segments(videoId: string, actions: Record<string, SbAction>, fresh = false): Promise<Segment[]> {
   const wanted = CATEGORIES.map((c) => c.id).filter((id) => (actions[id] ?? "off") !== "off");
   if (!wanted.length) return [];
   const cacheKey = CACHE_PREFIX + videoId;
-  try {
+  // fresh: asked again (the refresh button), not from what was kept
+  if (!fresh) try {
     const cached = JSON.parse(localStorage.getItem(cacheKey) ?? "null") as { at: number; data: ApiSegment[] } | null;
     // a video with none is asked again after 15 minutes (segments get added after it's out)
     const keep = cached && cached.data.length ? CACHE_HOURS * 3600_000 : 15 * 60_000;
