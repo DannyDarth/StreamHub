@@ -2007,6 +2007,45 @@ function signInView(): HTMLElement {
 const DISMISSED_KEY = "streamhub.update.dismissed";
 const UPDATE_EVERY_MS = 30 * 60 * 1000;
 let lastUpdateCheck = 0;
+/** The update banner's "What's new" is open. */
+let notesOpen = false;
+
+/** "What's new": the release notes (headings, bullet points, bold). */
+function whatsNewButton(u: Update): HTMLElement | string {
+  if (!u.notes) return "";
+  return h(
+    "button",
+    {
+      class: "link",
+      onclick: () => {
+        notesOpen = !notesOpen;
+        render();
+      },
+    },
+    notesOpen ? "Hide what's new" : "What's new",
+  );
+}
+
+function inlineMd(text: string): (HTMLElement | string)[] {
+  return text.split(/\*\*(.+?)\*\*/).map((part, i) => (i % 2 ? h("strong", {}, part) : part));
+}
+
+function whatsNewPanel(u: Update): HTMLElement | string {
+  if (!u.notes || !notesOpen) return "";
+  const out: HTMLElement[] = [];
+  let list: HTMLElement | null = null;
+  for (const line of u.notes.split("\n")) {
+    if (line.startsWith("- ")) {
+      if (!list) out.push((list = h("ul", {})));
+      list.appendChild(h("li", {}, ...inlineMd(line.slice(2))));
+      continue;
+    }
+    list = null;
+    if (line.startsWith("## ")) out.push(h("h4", {}, line.slice(3)));
+    else if (line.trim()) out.push(h("p", {}, ...inlineMd(line)));
+  }
+  return h("div", { class: "update-notes" }, ...out);
+}
 
 function updateBanner(): HTMLElement | null {
   const u = state.update;
@@ -2040,6 +2079,8 @@ function updateBanner(): HTMLElement | null {
         },
         "Later",
       ),
+      whatsNewButton(u),
+      whatsNewPanel(u),
     );
   }
   if (!u || localStorage.getItem(DISMISSED_KEY) === u.version) return null;
@@ -2063,6 +2104,8 @@ function updateBanner(): HTMLElement | null {
       },
       "Later",
     ),
+    whatsNewButton(u),
+    whatsNewPanel(u),
   );
 }
 
@@ -2085,7 +2128,8 @@ async function checkUpdates(manual = false) {
       if (granted)
         sendNotification({
           title: `${update.test ? "Test build" : "StreamHub"} ${update.version} is available`,
-          body: "Open StreamHub to download it.",
+          body: (update.notes.split("\n").find((l) => l.startsWith("- "))?.slice(2).replace(/\*\*/g, "") ?? "") ||
+            "Open StreamHub to download it.",
         });
     }
   } catch (e) {

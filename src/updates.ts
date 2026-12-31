@@ -11,6 +11,20 @@ export interface Update {
   url: string;
   /** A test build (not a release). */
   test: boolean;
+  /** What's new in it: its release notes without the title and install part (markdown). */
+  notes: string;
+}
+
+/** A release's notes without its title and install part. */
+export function whatsNew(body: string | undefined | null): string {
+  if (!body) return "";
+  const text = body.split(/\r?\n## Install/)[0];
+  return text
+    .split(/\r?\n/)
+    .filter((line) => !line.startsWith("# ") && !line.startsWith("Not a release"))
+    .map((line) => line.replace(/^Test build of pull request #\d+: /, "- "))
+    .join("\n")
+    .trim();
 }
 
 /** [major, minor, patch, test run] — a release has no test run (Infinity: after its test builds). */
@@ -37,6 +51,7 @@ interface GitHubRelease {
   html_url: string;
   draft: boolean;
   prerelease: boolean;
+  body?: string | null;
 }
 
 /** The newest Windows release (or test build, with `tests`) if it's newer than `current`, else null. */
@@ -58,5 +73,10 @@ export async function checkForUpdate(current: string, tests = false): Promise<Up
     if (v && (!best || isNewer(v, best.v))) best = { v, version: m[1], release };
   }
   if (!best || !isNewer(best.v, mine) || !best.release.html_url.startsWith(RELEASE_PAGE)) return null;
-  return { version: best.version, url: best.release.html_url, test: isTestVersion(best.version) };
+  return {
+    version: best.version,
+    url: best.release.html_url,
+    test: isTestVersion(best.version),
+    notes: whatsNew(best.release.body),
+  };
 }

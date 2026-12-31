@@ -370,6 +370,12 @@ body.with-chat .banner, body.with-chat .playing { margin-right: calc(340px + 20p
 .kick-signin:hover { filter: brightness(1.1); }
 .banner.update { display: flex; align-items: center; gap: 12px; border-color: var(--accent); }
 .banner.update .primary-small { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.banner.update { flex-wrap: wrap; }
+.update-notes { flex-basis: 100%; max-height: 260px; overflow-y: auto; padding-top: 6px; border-top: 1px solid var(--border, rgba(127,127,127,.25)); font-size: 13px; line-height: 1.45; }
+.update-notes h4 { margin: 8px 0 4px; font-size: 13px; }
+.update-notes ul { margin: 0 0 4px; padding-left: 18px; }
+.update-notes li { margin: 2px 0; }
+.update-notes p { margin: 4px 0; }
 
 /* In-app player ("Play in StreamHub") */
 #player-host { display: none; }
