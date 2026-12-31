@@ -25,7 +25,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import * as ytfilter from "./ytfilter";
 import * as shortsPage from "./shortspage";
 import * as watchPage from "./watchpage";
-import { checkForUpdate, type Update } from "./updates";
+import { checkForUpdate, whatsNew, type Update } from "./updates";
 import * as browse from "./browse";
 import * as player from "./player";
 import * as yt from "./youtube";
@@ -1825,6 +1825,7 @@ function settingsView(): HTMLElement {
             "Download new versions in the background and install them when StreamHub restarts or you quit it. Not for the portable build.",
             "autoUpdate",
           ),
+          checkbox("Show what's new after an update", "The first time StreamHub opens after an update, show what changed.", "showWhatsNew"),
           checkbox(
             "Get test builds",
             "Also offer test builds: new things to try before they're released. They install like updates (Restart to update). Turn it off to stay on releases: the next release then updates over the test build.",
@@ -2009,6 +2010,54 @@ const UPDATE_EVERY_MS = 30 * 60 * 1000;
 let lastUpdateCheck = 0;
 /** The update banner's "What's new" is open. */
 let notesOpen = false;
+
+// ---- what's new after an update ----
+
+const WHATS_NEW_SEEN_KEY = "streamhub.whatsNew.seen";
+/** This copy, just updated: what's new in it (until it's closed). */
+let justUpdated: Update | null = null;
+
+async function checkWhatsNew() {
+  const v = state.appVersion;
+  if (!v || state.settings.showWhatsNew === false || localStorage.getItem(WHATS_NEW_SEEN_KEY) === v) return;
+  try {
+    const res = await fetch(`https://api.github.com/repos/DannyDarth/StreamHub/releases/tags/streamhub-windows-v${v}`, {
+      headers: { Accept: "application/vnd.github+json" },
+    });
+    if (!res.ok) return;
+    const release = (await res.json()) as { html_url: string; body?: string | null };
+    const notes = whatsNew(release.body);
+    if (!notes) {
+      localStorage.setItem(WHATS_NEW_SEEN_KEY, v);
+      return;
+    }
+    justUpdated = { version: v, url: release.html_url, test: v.includes("-test."), notes };
+    render();
+  } catch {
+    // offline: next start
+  }
+}
+
+function whatsNewBanner(): HTMLElement | null {
+  const u = justUpdated;
+  if (!u || state.settings.showWhatsNew === false) return null;
+  const close = () => {
+    localStorage.setItem(WHATS_NEW_SEEN_KEY, u.version);
+    justUpdated = null;
+    render();
+  };
+  const open = notesOpen;
+  notesOpen = true;
+  const panel = whatsNewPanel(u);
+  notesOpen = open;
+  return h(
+    "div",
+    { class: "banner update" },
+    h("span", {}, h("strong", {}, `${u.test ? "Test build" : "StreamHub"} ${u.version}`), ": what's new"),
+    h("button", { class: "small primary-small", onclick: close }, "Got it"),
+    panel,
+  );
+}
 
 /** "What's new": the release notes (headings, bullet points, bold). */
 function whatsNewButton(u: Update): HTMLElement | string {
@@ -2233,7 +2282,7 @@ function render() {
     header(),
     state.error ? h("div", { class: "banner error" }, state.error) : "",
     state.message ? h("div", { class: "banner" }, state.message) : "",
-    updateBanner() ?? "",
+    updateBanner() ?? whatsNewBanner() ?? "",
     playingBar() ?? "",
     body,
     chatBar ?? "",
@@ -2331,6 +2380,7 @@ try {
 void getVersion().then((v) => {
   state.appVersion = v;
   void checkUpdates();
+  void checkWhatsNew();
 });
 window.setInterval(() => void checkUpdates(), UPDATE_EVERY_MS);
 // coming back to StreamHub after a while also looks for a new version

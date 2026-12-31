@@ -62,6 +62,8 @@ export interface Settings {
   autoUpdate: boolean;
   /** Updates: test builds are offered too (and installed, with autoUpdate). */
   testUpdates: boolean;
+  /** After an update, show what's new in it (once). */
+  showWhatsNew: boolean;
   /** The window's X: "ask" (default), "tray" (keep running in the tray) or "quit". */
   closeAction: string;
   /** Where streams play: the user's video player, or StreamHub's own player. */
