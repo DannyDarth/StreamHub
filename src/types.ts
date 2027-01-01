@@ -62,6 +62,10 @@ export interface Settings {
   autoUpdate: boolean;
   /** Updates: test builds are offered too (and installed, with autoUpdate). */
   testUpdates: boolean;
+  /** After an update, show what's new in it (once). */
+  showWhatsNew: boolean;
+  /** The window's X: "ask" (default), "tray" (keep running in the tray) or "quit". */
+  closeAction: string;
   /** Where streams play: the user's video player, or StreamHub's own player. */
   playIn: "external" | "app";
   /** StreamHub's player, when you go back to browsing: a small player in the corner, hidden with
@@ -79,6 +83,8 @@ export interface Settings {
   ytHideAi: boolean;
   /** YouTube: hide videos whose title has one of these words (comma-separated). */
   ytHiddenWords: string;
+  /** YouTube: hide videos about the news, the weather or politics (by title and channel). */
+  ytHideNews: boolean;
   /** YouTube's pages: block ads with Brave's engine and uBlock Origin's lists (StreamHub's own
    * ad removal runs either way). */
   ytBraveAdblock: boolean;

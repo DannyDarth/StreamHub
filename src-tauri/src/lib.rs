@@ -16,6 +16,7 @@ mod watch_page;
 mod youtube;
 mod ytdlp;
 
+use std::sync::atomic::Ordering;
 use tauri::Emitter;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -36,6 +37,51 @@ fn open_release_page(app: AppHandle, url: String) -> Result<(), String> {
 /// Bring the main window back. It's looked up as a window, not a webview window: once StreamHub
 /// adds its own webviews to it (chat, YouTube's pages), Tauri stops treating it as one, and the
 /// webview-window lookup finds nothing.
+/// What the window's X does: keep StreamHub in the tray (0), quit (1), or ask (2).
+static CLOSE_ACTION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(CLOSE_ASK);
+const CLOSE_TRAY: u8 = 0;
+const CLOSE_QUIT: u8 = 1;
+const CLOSE_ASK: u8 = 2;
+
+#[tauri::command]
+fn set_close_action(action: String) {
+    let value = match action.as_str() {
+        "tray" => CLOSE_TRAY,
+        "quit" => CLOSE_QUIT,
+        _ => CLOSE_ASK,
+    };
+    CLOSE_ACTION.store(value, Ordering::SeqCst);
+}
+
+/// The answer to "close-asked": "quit" quits; "tray" keeps it running in the tray.
+#[tauri::command]
+fn close_choice(app: AppHandle, choice: String) {
+    if choice == "quit" {
+        quit(&app);
+        return;
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        if updater::is_ready(&app) {
+            app.state::<streamlink::Streams>().stop_all();
+            if updater::apply(&app) {
+                app.exit(0);
+                return;
+            }
+        }
+        crunchyroll::leave_fullscreen(&app);
+        let _ = window.set_fullscreen(false);
+        let _ = app.emit("window-closed-to-tray", ());
+        let _ = window.hide();
+    }
+}
+
+/// Stop everything and quit (a downloaded update installs now; StreamHub starts again after it).
+fn quit(app: &AppHandle) {
+    app.state::<streamlink::Streams>().stop_all();
+    updater::apply(app);
+    app.exit(0);
+}
+
 pub fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_window("main") {
         let _ = window.show();
@@ -73,6 +119,8 @@ pub fn run() {
         .manage(twitch_page::TwitchFetcher::default())
         .manage(kick::KickFetcher::default())
         .invoke_handler(tauri::generate_handler![
+            set_close_action,
+            close_choice,
             auth::twitch_login,
             streamlink::watch,
             streamlink::resolve_stream,
@@ -154,12 +202,7 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => show_main(app),
-                    "quit" => {
-                        app.state::<streamlink::Streams>().stop_all();
-                        // a downloaded update installs now (StreamHub starts again after it)
-                        updater::apply(app);
-                        app.exit(0);
-                    }
+                    "quit" => crate::quit(app),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -204,6 +247,18 @@ pub fn run() {
                     WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
                         let app = window.app_handle();
+                        // Settings → General → "When you close the window": quit, or ask
+                        match CLOSE_ACTION.load(Ordering::SeqCst) {
+                            CLOSE_QUIT => {
+                                quit(app);
+                                return;
+                            }
+                            CLOSE_ASK => {
+                                let _ = app.emit("close-asked", ());
+                                return;
+                            }
+                            _ => {}
+                        }
                         if updater::is_ready(app) {
                             // an update is waiting: closing the window installs it
                             app.state::<streamlink::Streams>().stop_all();

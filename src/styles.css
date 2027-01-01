@@ -370,6 +370,12 @@ body.with-chat .banner, body.with-chat .playing { margin-right: calc(340px + 20p
 .kick-signin:hover { filter: brightness(1.1); }
 .banner.update { display: flex; align-items: center; gap: 12px; border-color: var(--accent); }
 .banner.update .primary-small { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.banner.update { flex-wrap: wrap; }
+.update-notes { flex-basis: 100%; max-height: 260px; overflow-y: auto; padding-top: 6px; border-top: 1px solid var(--border, rgba(127,127,127,.25)); font-size: 13px; line-height: 1.45; }
+.update-notes h4 { margin: 8px 0 4px; font-size: 13px; }
+.update-notes ul { margin: 0 0 4px; padding-left: 18px; }
+.update-notes li { margin: 2px 0; }
+.update-notes p { margin: 4px 0; }
 
 /* In-app player ("Play in StreamHub") */
 #player-host { display: none; }
@@ -820,3 +826,27 @@ html.yt-watch-open, html.yt-watch-open body { overflow: hidden !important; }
   .toast, .toast.leaving, .toast-pic { animation: none; }
 }
 body.with-chat .toasts { right: 360px; }
+
+/* The window's X: keep in tray or quit (closeask.ts) */
+.close-ask {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+.close-ask-box {
+  width: min(440px, calc(100vw - 40px));
+  padding: 22px;
+  border-radius: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+}
+.close-ask-box h2 { margin: 0 0 8px; font-size: 18px; }
+.close-ask-box p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+.close-ask-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.close-ask-buttons button { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); cursor: pointer; }
+.close-ask-buttons button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }

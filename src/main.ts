@@ -18,13 +18,14 @@ import {
 import { AuthError, followedLive, validateToken } from "./twitch";
 import * as prefetch from "./prefetch";
 import * as toasts from "./toasts";
+import * as closeAsk from "./closeask";
 import { loadKickSlugs, parseKickInput, saveKickSlugs } from "./kick";
 import { h } from "./ui";
 import { getVersion } from "@tauri-apps/api/app";
 import * as ytfilter from "./ytfilter";
 import * as shortsPage from "./shortspage";
 import * as watchPage from "./watchpage";
-import { checkForUpdate, type Update } from "./updates";
+import { checkForUpdate, whatsNew, type Update } from "./updates";
 import * as browse from "./browse";
 import * as player from "./player";
 import * as yt from "./youtube";
@@ -598,10 +599,11 @@ function updateSettings(patch: Partial<Settings>) {
   if (patch.streamLanguage !== undefined) browse.clearCache();
   if (patch.crPlayInWindow !== undefined) void invoke("cr_episodes_in_window", { on: patch.crPlayInWindow });
   if (patch.testUpdates !== undefined) void checkUpdates();
+  if (patch.closeAction !== undefined) void invoke("set_close_action", { action: patch.closeAction }).catch(() => {});
   if (patch.crCloseHidden !== undefined) void invoke("cr_close_when_hidden", { on: patch.crCloseHidden });
 }
 
-function select<K extends "theme" | "buffer" | "streamLanguage" | "chatProvider" | "playIn" | "audioLanguage" | "miniPlayer" | "notifySeconds" | "notifyWhere">(
+function select<K extends "theme" | "buffer" | "streamLanguage" | "chatProvider" | "playIn" | "audioLanguage" | "miniPlayer" | "notifySeconds" | "notifyWhere" | "closeAction">(
   label: string,
   key: K,
   options: readonly (readonly [string, string])[],
@@ -678,6 +680,8 @@ function crCall(command: string, args: Record<string, unknown> = {}) {
 
 void invoke("cr_episodes_in_window", { on: state.settings.crPlayInWindow ?? false }).catch(() => {});
 void invoke("cr_close_when_hidden", { on: state.settings.crCloseHidden !== false }).catch(() => {});
+void invoke("set_close_action", { action: state.settings.closeAction ?? "ask" }).catch(() => {});
+closeAsk.setUp((choice) => updateSettings({ closeAction: choice }));
 void listen<string>("crunchyroll-error", ({ payload }) => crError(payload));
 
 // Esc in StreamHub's own page (focus left on the bar) leaves Crunchyroll's full screen too
@@ -1066,6 +1070,11 @@ function ytSettings(): HTMLElement[] {
       "Hide AI-labelled videos",
       "Videos YouTube labels as made or meaningfully altered with AI (\"Made with AI\") are hidden on Home, Shorts, Subscriptions, search and channel pages. YouTube only labels what creators disclose or it detects, so some AI videos still get through: hide their channel or add words below. Each video is checked once.",
       "ytHideAi",
+    ),
+    checkbox(
+      "Hide news, weather and politics",
+      "Videos whose title or channel is about the news, the weather or politics (news channels, forecasts, storms, elections, politicians, the White House, Congress…) are hidden on Home, Shorts, Subscriptions and search. Matched by words, so now and then something else with one of them in its title is hidden too; a channel you open still shows everything.",
+      "ytHideNews",
     ),
     checkbox(
       "English only",
@@ -1747,6 +1756,16 @@ function settingsView(): HTMLElement {
             ["light", "Light"],
             ["system", "Same as Windows"],
           ]),
+          select(
+            "When you close the window",
+            "closeAction",
+            [
+              ["ask", "Ask each time"],
+              ["tray", "Keep running in the tray"],
+              ["quit", "Quit StreamHub"],
+            ],
+            "In the tray, StreamHub keeps sending live notifications and getting updates; open it again from the tray icon. Quitting stops it completely (a downloaded update installs then).",
+          ),
 
           h("h2", {}, "Browse"),
           select("Stream language", "streamLanguage", LANGUAGES, "Top live streams and categories only show streams in this language."),
@@ -1806,6 +1825,7 @@ function settingsView(): HTMLElement {
             "Download new versions in the background and install them when StreamHub restarts or you quit it. Not for the portable build.",
             "autoUpdate",
           ),
+          checkbox("Show what's new after an update", "The first time StreamHub opens after an update, show what changed.", "showWhatsNew"),
           checkbox(
             "Get test builds",
             "Also offer test builds: new things to try before they're released. They install like updates (Restart to update). Turn it off to stay on releases: the next release then updates over the test build.",
@@ -1988,14 +2008,103 @@ function signInView(): HTMLElement {
 const DISMISSED_KEY = "streamhub.update.dismissed";
 const UPDATE_EVERY_MS = 30 * 60 * 1000;
 let lastUpdateCheck = 0;
+/** The update banner's "What's new" is open. */
+let notesOpen = false;
+
+// ---- what's new after an update ----
+
+const WHATS_NEW_SEEN_KEY = "streamhub.whatsNew.seen";
+/** This copy, just updated: what's new in it (until it's closed). */
+let justUpdated: Update | null = null;
+
+async function checkWhatsNew() {
+  const v = state.appVersion;
+  if (!v || state.settings.showWhatsNew === false || localStorage.getItem(WHATS_NEW_SEEN_KEY) === v) return;
+  try {
+    const res = await fetch(`https://api.github.com/repos/DannyDarth/StreamHub/releases/tags/streamhub-windows-v${v}`, {
+      headers: { Accept: "application/vnd.github+json" },
+    });
+    if (!res.ok) return;
+    const release = (await res.json()) as { html_url: string; body?: string | null };
+    const notes = whatsNew(release.body);
+    if (!notes) {
+      localStorage.setItem(WHATS_NEW_SEEN_KEY, v);
+      return;
+    }
+    justUpdated = { version: v, url: release.html_url, test: v.includes("-test."), notes };
+    render();
+  } catch {
+    // offline: next start
+  }
+}
+
+function whatsNewBanner(): HTMLElement | null {
+  const u = justUpdated;
+  if (!u || state.settings.showWhatsNew === false) return null;
+  const close = () => {
+    localStorage.setItem(WHATS_NEW_SEEN_KEY, u.version);
+    justUpdated = null;
+    render();
+  };
+  const open = notesOpen;
+  notesOpen = true;
+  const panel = whatsNewPanel(u);
+  notesOpen = open;
+  return h(
+    "div",
+    { class: "banner update" },
+    h("span", {}, h("strong", {}, `${u.test ? "Test build" : "StreamHub"} ${u.version}`), ": what's new"),
+    h("button", { class: "small primary-small", onclick: close }, "Got it"),
+    panel,
+  );
+}
+
+/** "What's new": the release notes (headings, bullet points, bold). */
+function whatsNewButton(u: Update): HTMLElement | string {
+  if (!u.notes) return "";
+  return h(
+    "button",
+    {
+      class: "link",
+      onclick: () => {
+        notesOpen = !notesOpen;
+        render();
+      },
+    },
+    notesOpen ? "Hide what's new" : "What's new",
+  );
+}
+
+function inlineMd(text: string): (HTMLElement | string)[] {
+  return text.split(/\*\*(.+?)\*\*/).map((part, i) => (i % 2 ? h("strong", {}, part) : part));
+}
+
+function whatsNewPanel(u: Update): HTMLElement | string {
+  if (!u.notes || !notesOpen) return "";
+  const out: HTMLElement[] = [];
+  let list: HTMLElement | null = null;
+  for (const line of u.notes.split("\n")) {
+    if (line.startsWith("- ")) {
+      if (!list) out.push((list = h("ul", {})));
+      list.appendChild(h("li", {}, ...inlineMd(line.slice(2))));
+      continue;
+    }
+    list = null;
+    if (line.startsWith("## ")) out.push(h("h4", {}, line.slice(3)));
+    else if (line.trim()) out.push(h("p", {}, ...inlineMd(line)));
+  }
+  return h("div", { class: "update-notes" }, ...out);
+}
 
 function updateBanner(): HTMLElement | null {
   const u = state.update;
   if (u && state.updateReady === u.version) {
+    // "Later" hides it until the next version (it still installs when you quit StreamHub)
+    if (localStorage.getItem(DISMISSED_KEY) === `ready:${u.version}`) return null;
     return h(
       "div",
       { class: "banner update" },
-      h("span", {}, h("strong", {}, `${u.test ? "Test build" : "StreamHub"} ${u.version} is ready`), ". It installs when you close StreamHub, or now:"),
+      h("span", {}, h("strong", {}, `${u.test ? "Test build" : "StreamHub"} ${u.version} is ready`), ". It installs when you quit StreamHub (tray → Quit), or now:"),
       h(
         "button",
         {
@@ -2008,6 +2117,19 @@ function updateBanner(): HTMLElement | null {
         },
         "Restart to update",
       ),
+      h(
+        "button",
+        {
+          class: "link",
+          onclick: () => {
+            localStorage.setItem(DISMISSED_KEY, `ready:${u.version}`);
+            render();
+          },
+        },
+        "Later",
+      ),
+      whatsNewButton(u),
+      whatsNewPanel(u),
     );
   }
   if (!u || localStorage.getItem(DISMISSED_KEY) === u.version) return null;
@@ -2031,6 +2153,8 @@ function updateBanner(): HTMLElement | null {
       },
       "Later",
     ),
+    whatsNewButton(u),
+    whatsNewPanel(u),
   );
 }
 
@@ -2053,7 +2177,8 @@ async function checkUpdates(manual = false) {
       if (granted)
         sendNotification({
           title: `${update.test ? "Test build" : "StreamHub"} ${update.version} is available`,
-          body: "Open StreamHub to download it.",
+          body: (update.notes.split("\n").find((l) => l.startsWith("- "))?.slice(2).replace(/\*\*/g, "") ?? "") ||
+            "Open StreamHub to download it.",
         });
     }
   } catch (e) {
@@ -2157,7 +2282,7 @@ function render() {
     header(),
     state.error ? h("div", { class: "banner error" }, state.error) : "",
     state.message ? h("div", { class: "banner" }, state.message) : "",
-    updateBanner() ?? "",
+    updateBanner() ?? whatsNewBanner() ?? "",
     playingBar() ?? "",
     body,
     chatBar ?? "",
@@ -2255,6 +2380,7 @@ try {
 void getVersion().then((v) => {
   state.appVersion = v;
   void checkUpdates();
+  void checkWhatsNew();
 });
 window.setInterval(() => void checkUpdates(), UPDATE_EVERY_MS);
 // coming back to StreamHub after a while also looks for a new version

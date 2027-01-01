@@ -19,6 +19,19 @@ let current: { id: string; title: string } | null = null;
 let last = "";
 
 const title = h("div", { class: "yt-watch-title" });
+// SponsorBlock: how many segments this video has, and a refresh (segments get added after a
+// video is out, or SponsorBlock was slow)
+const sbButton = h(
+  "button",
+  {
+    class: "small",
+    title: "Ask SponsorBlock again for this video's segments",
+    onclick: () => {
+      if (current) void sendSegments(current.id, true);
+    },
+  },
+  "↻ SponsorBlock",
+) as HTMLButtonElement;
 const slot = h("div", { class: "yt-watch-slot" }, h("div", { class: "yt-watch-loading" }, "Loading the video…"));
 const overlay = h(
   "div",
@@ -28,6 +41,7 @@ const overlay = h(
     { class: "yt-watch-bar" },
     h("button", { class: "yt-watch-back", title: "Back (Esc)", onclick: () => close() }, "← Back"),
     title,
+    sbButton,
     h(
       "button",
       {
@@ -66,14 +80,27 @@ function sync() {
   });
 }
 
-/** SponsorBlock's segments for the video, sent to the page a few times (it may still be loading). */
-async function sendSegments(id: string) {
+/** SponsorBlock's segments for the video (fresh: asked again, not from what was kept), sent to
+ *  the page a few times (it may still be loading). */
+async function sendSegments(id: string, fresh = false) {
   const actions = ctx.settings().sbActions;
   let segments: sponsorblock.Segment[] = [];
+  let failed = false;
+  sbButton.textContent = "↻ Checking…";
+  sbButton.disabled = true;
   try {
-    segments = await sponsorblock.segments(id, actions);
+    segments = await sponsorblock.segments(id, actions, fresh);
   } catch {
     // SponsorBlock didn't answer: none (so the video doesn't wait for them)
+    failed = true;
+  }
+  if (current?.id === id) {
+    sbButton.disabled = false;
+    sbButton.textContent = failed
+      ? "↻ SponsorBlock: no answer"
+      : segments.length
+        ? `↻ SponsorBlock: ${segments.length} segment${segments.length === 1 ? "" : "s"}`
+        : "↻ SponsorBlock: none yet";
   }
   const payload = JSON.stringify({
     id,
@@ -125,6 +152,10 @@ export function open(id: string, name: string): void {
   last = "";
   sync();
   void sendSegments(id);
+  // asked again a few minutes in (segments are often added while a new video is being watched)
+  window.setTimeout(() => {
+    if (current?.id === id) void sendSegments(id, true);
+  }, 4 * 60_000);
 }
 
 export function close(): void {
