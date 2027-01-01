@@ -1,6 +1,7 @@
 // The YouTube tab: subscriptions (signed in), search and channel pages. Data comes from the Rust
 // side (youtube.rs, a hidden youtube.com page); videos play in StreamHub's player (no ads).
 
+import * as sponsorblock from "./sponsorblock";
 import { invoke } from "@tauri-apps/api/core";
 import * as ytfilter from "./ytfilter";
 import type { Settings } from "./types";
@@ -210,6 +211,12 @@ export function thumbnail(id: string): string {
 }
 
 function videoCard(ctx: YtCtx, v: YtVideo): HTMLElement {
+  const card = videoCardInner(ctx, v);
+  if (!v.live) sponsorblock.onScreen(card, v.id);
+  return card;
+}
+
+function videoCardInner(ctx: YtCtx, v: YtVideo): HTMLElement {
   const openChannel = v.channelId
     ? () => {
         go({ kind: "channel", id: v.channelId! });

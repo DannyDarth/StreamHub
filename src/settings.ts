@@ -35,6 +35,7 @@ export const DEFAULTS: Settings = {
   playIn: "external",
   miniPlayer: "corner",
   sbActions: { ...DEFAULT_ACTIONS },
+  sbAhead: true,
   audioLanguage: "en",
   ytAddToHistory: true,
   ytComments: true,
