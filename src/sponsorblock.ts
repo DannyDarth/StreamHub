@@ -44,14 +44,23 @@ function tidy(data: ApiSegment[], wanted: string[]): Segment[] {
     .sort((a, b) => a.start - b.start);
 }
 
-async function fetchJson(url: string, ms: number): Promise<Response> {
+/** The answer's status and JSON, all within `ms` (reading the answer too: a slow one used to hang
+ *  there with no time limit). */
+async function fetchJson(url: string, ms: number): Promise<{ status: number; data: unknown }> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), ms);
   try {
-    return await fetch(url, { signal: abort.signal });
+    const res = await fetch(url, { signal: abort.signal });
+    const data = res.ok ? await res.json() : null;
+    return { status: res.status, data };
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** The promise, or null after `ms`. */
+function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  return Promise.race([p, new Promise<null>((done) => setTimeout(() => done(null), ms))]);
 }
 
 async function sha256Hex(text: string): Promise<string> {
@@ -87,8 +96,12 @@ export async function segments(videoId: string, actions: Record<string, SbAction
   if (!fresh) {
     const data = kept(videoId);
     if (data) return tidy(data, wanted);
+    // a lookup started ahead: waited for 1.5 seconds, then asked again alongside it
     const pending = inflight.get(videoId);
-    if (pending) return tidy(await pending, wanted);
+    if (pending) {
+      const data = await within(pending.catch(() => null), 1500);
+      if (data) return tidy(data, wanted);
+    }
   }
   const lookup = look(videoId);
   inflight.set(videoId, lookup);
@@ -107,18 +120,18 @@ async function look(videoId: string): Promise<ApiSegment[]> {
     const prefix = (await sha256Hex(videoId)).slice(0, 4);
     const res = await fetchJson(`https://sponsor.ajay.app/api/skipSegments/${prefix}?categories=${encodeURIComponent(all)}`, 4000);
     if (res.status === 404) data = [];
-    else if (res.ok) {
-      const videos = (await res.json()) as { videoID: string; segments: ApiSegment[] }[];
+    else if (res.data) {
+      const videos = res.data as { videoID: string; segments: ApiSegment[] }[];
       data = videos.find((v) => v.videoID === videoId)?.segments ?? [];
     }
   } catch {
     // slow or down: the plain lookup below
   }
   if (data === null) {
-    const res = await fetchJson(`https://sponsor.ajay.app/api/skipSegments?videoID=${encodeURIComponent(videoId)}&categories=${encodeURIComponent(all)}`, 8000);
+    const res = await fetchJson(`https://sponsor.ajay.app/api/skipSegments?videoID=${encodeURIComponent(videoId)}&categories=${encodeURIComponent(all)}`, 6000);
     if (res.status === 404) data = [];
-    else if (!res.ok) throw new Error(`SponsorBlock returned ${res.status}`);
-    else data = (await res.json()) as ApiSegment[];
+    else if (!res.data) throw new Error(`SponsorBlock returned ${res.status}`);
+    else data = res.data as ApiSegment[];
   }
   try {
     localStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), data }));
@@ -158,8 +171,16 @@ export function ahead(videoId: string, first = false) {
   pump();
 }
 
+/** A video is being opened: looking ahead waits a few seconds, so its own lookup goes first. */
+let pausedUntil = 0;
+export function pauseAhead(ms = 5000) {
+  pausedUntil = Date.now() + ms;
+  setTimeout(pump, ms + 50);
+}
+
 function pump() {
-  while (running < 3 && queue.length) {
+  if (Date.now() < pausedUntil) return;
+  while (running < 2 && queue.length) {
     const id = queue.shift()!;
     queued.delete(id);
     const actions = aheadActions();
