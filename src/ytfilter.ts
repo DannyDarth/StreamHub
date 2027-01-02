@@ -44,6 +44,82 @@ function saveLabels() {
   }, 1000);
 }
 
+// ---- YouTube's own category (Settings → YouTube → "Hide News & Politics videos"): each video
+//      is looked up once; a channel found posting News & Politics is hidden from then on ----
+
+const CAT_KEY = "streamhub.yt.categories";
+const NEWS_CHANNELS_KEY = "streamhub.yt.newsChannels";
+const NEWS = "News & Politics";
+const categories = new Map<string, string>();
+const newsChannels = new Set<string>();
+try {
+  for (const [id, c] of JSON.parse(localStorage.getItem(CAT_KEY) ?? "[]") as [string, string][]) categories.set(id, c);
+  for (const ch of JSON.parse(localStorage.getItem(NEWS_CHANNELS_KEY) ?? "[]") as string[]) newsChannels.add(ch);
+} catch {
+  // start empty
+}
+const catPending = new Set<string>();
+let catQueue: string[] = [];
+let catCallbacks: (() => void)[] = [];
+let catTimer = 0;
+let catSaveTimer = 0;
+
+function saveCategories() {
+  window.clearTimeout(catSaveTimer);
+  catSaveTimer = window.setTimeout(() => {
+    try {
+      localStorage.setItem(CAT_KEY, JSON.stringify([...categories.entries()].slice(-CACHE_MAX)));
+      localStorage.setItem(NEWS_CHANNELS_KEY, JSON.stringify([...newsChannels]));
+    } catch {
+      // full: keep it in memory
+    }
+  }, 1000);
+}
+
+function checkCategories(ids: string[], done: () => void) {
+  const fresh = ids.filter((id) => !categories.has(id) && !catPending.has(id));
+  if (!fresh.length) return;
+  for (const id of fresh) catPending.add(id);
+  catQueue.push(...fresh);
+  catCallbacks.push(done);
+  window.clearTimeout(catTimer);
+  catTimer = window.setTimeout(() => void flushCategories(), 50);
+}
+
+async function flushCategories() {
+  const ids = catQueue;
+  const callbacks = catCallbacks;
+  catQueue = [];
+  catCallbacks = [];
+  let found = false;
+  for (let i = 0; i < ids.length; i += 20) {
+    const batch = ids.slice(i, i + 20);
+    try {
+      const r = await invoke<Record<string, { c: string; ch: string }>>("yt_categories", { ids: batch });
+      for (const id of batch) {
+        const got = r[id];
+        // couldn't tell: shown (asked again next time StreamHub starts)
+        if (!got) continue;
+        categories.set(id, got.c);
+        if (got.c === NEWS) {
+          found = true;
+          if (got.ch) newsChannels.add(got.ch);
+        }
+      }
+    } catch {
+      // couldn't check: shown
+    }
+    for (const id of batch) catPending.delete(id);
+  }
+  saveCategories();
+  if (found) for (const cb of callbacks) cb();
+}
+
+/** A News & Politics video, or from a channel that posts them (known so far). */
+function newsCategory(v: Filterable): boolean {
+  return categories.get(v.id) === NEWS || (!!v.channelId && newsChannels.has(v.channelId));
+}
+
 export function setUp(settings: () => Settings): void {
   getSettings = settings;
 }
@@ -131,7 +207,14 @@ export function aiLabelled(ids: string[]): Promise<Set<string>> {
  * `channels`: also hide hidden channels (not on a channel's own page).
  */
 export function visible<T extends Filterable & { channel?: string }>(videos: T[], rerender: () => void, channels = true): T[] {
-  const kept = quick(videos, channels);
+  let kept = quick(videos, channels);
+  // YouTube's category (not on a channel's own page): known ones hidden now, the rest looked up
+  // and hidden a moment later if they're News & Politics
+  if (channels && getSettings().ytHideNewsCategory) {
+    kept = kept.filter((v) => !newsCategory(v));
+    const unknown = kept.filter((v) => !categories.has(v.id) && !(v as { live?: boolean }).live).map((v) => v.id);
+    if (unknown.length) checkCategories(unknown, rerender);
+  }
   if (!getSettings().ytHideAi) return kept;
   const unknown = kept.filter((v) => !labels.has(v.id)).map((v) => v.id);
   if (unknown.length) check(unknown, rerender);

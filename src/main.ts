@@ -1090,6 +1090,11 @@ function ytSettings(): HTMLElement[] {
       "ytHideNews",
     ),
     checkbox(
+      "Hide News & Politics videos (by YouTube's category)",
+      "Each video's own category is looked up on YouTube (once, in the background), and videos filed under News & Politics are hidden, along with the rest of that channel's videos from then on. Catches news channels the words above miss; a channel that files its commentary or podcasts under News & Politics is hidden too. A new video can show for a moment before it's hidden.",
+      "ytHideNewsCategory",
+    ),
+    checkbox(
       "English only",
       "Videos and Shorts whose title isn't in English (another alphabet, accented letters, or mostly other languages' words, hashtags included) are hidden on Home, Shorts, Subscriptions and search. Some English titles that are mostly names may be hidden too.",
       "ytShortsEnglish",

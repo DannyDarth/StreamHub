@@ -37,6 +37,7 @@ export const DEFAULTS: Settings = {
   sbActions: { ...DEFAULT_ACTIONS },
   sbAhead: true,
   ytHideFinished: true,
+  ytHideNewsCategory: true,
   audioLanguage: "en",
   ytAddToHistory: true,
   ytComments: true,
