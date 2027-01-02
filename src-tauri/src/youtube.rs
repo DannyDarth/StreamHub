@@ -493,6 +493,27 @@ const AI_CHECK: &str = r#"
   return { status: 200, items: out };
 "#;
 
+/// Each video's YouTube category and channel: `{ <id>: { c: "News & Politics", ch: "UC…" } }`.
+const CATEGORY_CHECK: &str = r#"
+  const ids = __IDS__;
+  const out = {};
+  let i = 0;
+  const worker = async () => {
+    while (i < ids.length) {
+      const id = ids[i++];
+      try {
+        const r = await api("player", { videoId: id }, false);
+        if (r.status === 200 && r.data) {
+          const m = (r.data.microformat && r.data.microformat.playerMicroformatRenderer) || {};
+          out[id] = { c: String(m.category || ""), ch: String(m.externalChannelId || (r.data.videoDetails && r.data.videoDetails.channelId) || "") };
+        }
+      } catch (e) {}
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  return { status: 200, items: out };
+"#;
+
 const SEARCH: &str = r#"
   const r = await api("search", { query: __QUERY__ }, false);
   if (r.status !== 200) return { status: r.status };
@@ -696,6 +717,28 @@ pub async fn yt_ai_check(app: AppHandle, ids: Vec<String>) -> Result<Value, Stri
     run(
         &app,
         &AI_CHECK.replace("__IDS__", &serde_json::to_string(&ids).unwrap()),
+    )
+    .await
+}
+
+/// These videos' YouTube categories (for "Hide News & Politics videos"): `{ <id>: { c, ch } }`.
+#[tauri::command]
+pub async fn yt_categories(app: AppHandle, ids: Vec<String>) -> Result<Value, String> {
+    if ids.is_empty() || ids.len() > 40 {
+        return Err("Invalid list".into());
+    }
+    let valid = |id: &String| {
+        id.len() == 11
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    if !ids.iter().all(valid) {
+        return Err("Invalid video".into());
+    }
+    run(
+        &app,
+        &CATEGORY_CHECK.replace("__IDS__", &serde_json::to_string(&ids).unwrap()),
     )
     .await
 }

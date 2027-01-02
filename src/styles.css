@@ -850,3 +850,6 @@ body.with-chat .toasts { right: 360px; }
 .close-ask-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .close-ask-buttons button { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); cursor: pointer; }
 .close-ask-buttons button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.banner-close { margin-left: auto; padding: 0 6px; opacity: .7; }
+.banner-close:hover { opacity: 1; }
+.banner.message { display: flex; align-items: center; gap: 10px; }

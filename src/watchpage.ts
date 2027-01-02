@@ -2,6 +2,7 @@
 // StreamHub shows its own bar (Back, the title, StreamHub's player) over the window, and keeps the
 // page in the space under it while a video is open.
 
+import * as finished from "./finished";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { h } from "./ui";
@@ -128,6 +129,7 @@ export function setUp(context: WatchCtx): void {
     if (e.key === "Escape" && current) close();
   });
   // the page moved to another video (YouTube's next videos): its SponsorBlock segments
+  void listen<string>("yt-finished", (e) => finished.mark(e.payload));
   void listen<string>("yt-watch-video", (e) => {
     if (!current || e.payload === current.id) return;
     current = { id: e.payload, title: "YouTube" };

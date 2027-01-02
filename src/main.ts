@@ -1048,6 +1048,11 @@ function ytSettings(): HTMLElement[] {
       "ytPlayOnPage",
     ),
     checkbox(
+      "Hide videos you've finished from Home",
+      "Home stops recommending a video once you've watched 90% of it or dragged to the end, in StreamHub or (signed in) on YouTube anywhere. It's only hidden in StreamHub: YouTube isn't told you're not interested, so your recommendations stay as they are.",
+      "ytHideFinished",
+    ),
+    checkbox(
       "Look up SponsorBlock for videos on screen",
       "As videos show on Home, Subscriptions, search and channels, StreamHub looks up their SponsorBlock segments (a few at a time), so they're ready when you open a video and it doesn't wait for them. Videos with none yet are asked again when you open them 15 minutes later.",
       "sbAhead",
@@ -1083,6 +1088,11 @@ function ytSettings(): HTMLElement[] {
       "Hide news, weather and politics",
       "Videos whose title or channel is about the news, the weather or politics (news channels, forecasts, storms, elections, politicians, the White House, Congress…) are hidden on Home, Shorts, Subscriptions and search. Matched by words, so now and then something else with one of them in its title is hidden too; a channel you open still shows everything.",
       "ytHideNews",
+    ),
+    checkbox(
+      "Hide News & Politics videos (by YouTube's category)",
+      "Each video's own category is looked up on YouTube (once, in the background), and videos filed under News & Politics are hidden, along with the rest of that channel's videos from then on. Catches news channels the words above miss; a channel that files its commentary or podcasts under News & Politics is hidden too. A new video can show for a moment before it's hidden.",
+      "ytHideNewsCategory",
     ),
     checkbox(
       "English only",
@@ -2177,7 +2187,17 @@ async function checkUpdates(manual = false) {
     if (update && state.settings.autoUpdate && !state.updateReady && state.updateDownloading !== update.version) {
       void autoUpdate(update.version);
     }
-    if (manual && !update) state.message = `StreamHub ${state.appVersion} is the newest version.`;
+    if (manual && !update) {
+      // goes away by itself after a few seconds
+      const message = `StreamHub ${state.appVersion} is the newest version.`;
+      state.message = message;
+      window.setTimeout(() => {
+        if (state.message === message) {
+          state.message = "";
+          render();
+        }
+      }, 6000);
+    }
     if (manual && update) localStorage.removeItem(DISMISSED_KEY);
     if (isNew && localStorage.getItem(DISMISSED_KEY) !== update.version) {
       let granted = await isPermissionGranted();
@@ -2289,7 +2309,26 @@ function render() {
   app.replaceChildren(
     header(),
     state.error ? h("div", { class: "banner error" }, state.error) : "",
-    state.message ? h("div", { class: "banner" }, state.message) : "",
+    state.message
+      ? h(
+          "div",
+          { class: "banner message" },
+          h("span", {}, state.message),
+          h(
+            "button",
+            {
+              class: "link banner-close",
+              title: "Close",
+              "aria-label": "Close",
+              onclick: () => {
+                state.message = "";
+                render();
+              },
+            },
+            "✕",
+          ),
+        )
+      : "",
     updateBanner() ?? whatsNewBanner() ?? "",
     playingBar() ?? "",
     body,

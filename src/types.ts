@@ -75,6 +75,10 @@ export interface Settings {
   sbActions: Record<string, "skip" | "show" | "off">;
   /** Look up SponsorBlock segments for videos as they show on screen. */
   sbAhead: boolean;
+  /** Home doesn't recommend videos you've finished (90%+). */
+  ytHideFinished: boolean;
+  /** Hide videos YouTube files under News & Politics (and their channels). */
+  ytHideNewsCategory: boolean;
   /** YouTube: the audio language when a video has several (dubs): a language code, or "original". */
   audioLanguage: string;
   /** YouTube: add the videos watched in StreamHub to the YouTube watch history (signed in). */

@@ -172,6 +172,7 @@ pub fn run() {
             youtube::yt_feed,
             youtube::yt_home,
             youtube::yt_ai_check,
+            youtube::yt_categories,
             youtube::yt_history,
             youtube::yt_history_remove,
             youtube::yt_mark_watched,
