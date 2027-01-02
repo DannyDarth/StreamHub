@@ -36,6 +36,7 @@ export const DEFAULTS: Settings = {
   miniPlayer: "corner",
   sbActions: { ...DEFAULT_ACTIONS },
   sbAhead: true,
+  ytHideFinished: true,
   audioLanguage: "en",
   ytAddToHistory: true,
   ytComments: true,

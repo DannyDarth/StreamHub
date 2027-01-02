@@ -1048,6 +1048,11 @@ function ytSettings(): HTMLElement[] {
       "ytPlayOnPage",
     ),
     checkbox(
+      "Hide videos you've finished from Home",
+      "Home stops recommending a video once you've watched 90% of it or dragged to the end, in StreamHub or (signed in) on YouTube anywhere. It's only hidden in StreamHub: YouTube isn't told you're not interested, so your recommendations stay as they are.",
+      "ytHideFinished",
+    ),
+    checkbox(
       "Look up SponsorBlock for videos on screen",
       "As videos show on Home, Subscriptions, search and channels, StreamHub looks up their SponsorBlock segments (a few at a time), so they're ready when you open a video and it doesn't wait for them. Videos with none yet are asked again when you open them 15 minutes later.",
       "sbAhead",

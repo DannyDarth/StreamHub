@@ -9,6 +9,7 @@
 // YouTube: yt-dlp finds the video's stream (no ads: YouTube only adds them in its own player),
 // and SponsorBlock segments are skipped or marked on the timeline.
 
+import * as finished from "./finished";
 import Hls from "hls.js";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -415,6 +416,7 @@ function savePosition() {
   const duration = video.duration;
   if (!isFinite(duration) || duration < 120 || video.currentTime < 5) return;
   const all = positions();
+  if (video.currentTime > duration - 30 || video.currentTime >= duration * 0.9) finished.mark(session.channel);
   if (video.currentTime > duration - 30) delete all[session.channel];
   else all[session.channel] = { t: Math.floor(video.currentTime), at: now };
   storePositions(all);

@@ -188,6 +188,22 @@ const SCRIPT: &str = r##"
     }
   }, 300);
 
+  // ---- nearly finished (90%, or dragged to the end): StreamHub is told through the address
+  //      (#streamhub-finished), so Home stops recommending it (Settings → YouTube) ----
+  let finishedId = "";
+  setInterval(() => {
+    const video = mainVideo();
+    const player = mainPlayer();
+    const id = videoId();
+    if (!video || !id || id === finishedId || (player && player.classList.contains("ad-showing"))) return;
+    const d = video.duration;
+    if (!isFinite(d) || d < 30 || video.currentTime < d * 0.9) return;
+    finishedId = id;
+    try {
+      history.replaceState(history.state, "", location.href.split("#")[0] + "#streamhub-finished");
+    } catch (e) {}
+  }, 1000);
+
   // ---- SponsorBlock's segments on YouTube's progress bar, in their colours (as the extension does) ----
   // YouTube redraws its bar, so the markers are put back whenever they're gone.
   const progressBar = () => {
@@ -481,14 +497,15 @@ fn make(app: &AppHandle, url: Url, brave: &str) -> Result<(), String> {
 fn watch_video(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut last = String::new();
+        let mut finished = String::new();
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(800)).await;
             let Some(page) = app.get_webview(LABEL) else {
                 return;
             };
-            let id = page
-                .url()
-                .ok()
+            let url = page.url().ok();
+            let id = url
+                .clone()
                 .filter(|u| u.path() == "/watch")
                 .and_then(|u| {
                     u.query_pairs()
@@ -496,6 +513,13 @@ fn watch_video(app: AppHandle) {
                         .map(|(_, v)| v.into_owned())
                 })
                 .filter(|v| crate::ytdlp::valid_video_id(v));
+            if let Some(id) = id.clone() {
+                let done = url.as_ref().and_then(|u| u.fragment()) == Some("streamhub-finished");
+                if done && id != finished {
+                    finished = id.clone();
+                    let _ = tauri::Emitter::emit(&app, "yt-finished", id.clone());
+                }
+            }
             if let Some(id) = id {
                 if id != last {
                     last = id.clone();

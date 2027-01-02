@@ -2,6 +2,7 @@
 // side (youtube.rs, a hidden youtube.com page); videos play in StreamHub's player (no ads).
 
 import * as sponsorblock from "./sponsorblock";
+import * as finished from "./finished";
 import { invoke } from "@tauri-apps/api/core";
 import * as ytfilter from "./ytfilter";
 import type { Settings } from "./types";
@@ -423,7 +424,8 @@ function home(ctx: YtCtx): HTMLElement {
   if (chosen) return chosen;
   const entry = load(ctx, "home", () => invoke<Feed>("yt_home"));
   const all = (entry.data as Feed | null)?.videos ?? [];
-  const videos = ytfilter.visible(all, ctx.render);
+  // videos you've finished aren't recommended again (Settings → YouTube)
+  const videos = finished.unfinished(ytfilter.visible(all, ctx.render), ctx.settings().ytHideFinished !== false);
   const live = videos.filter((v) => v.live);
   const rest = videos.filter((v) => !v.live);
   return h(
