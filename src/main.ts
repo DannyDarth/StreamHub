@@ -2182,7 +2182,17 @@ async function checkUpdates(manual = false) {
     if (update && state.settings.autoUpdate && !state.updateReady && state.updateDownloading !== update.version) {
       void autoUpdate(update.version);
     }
-    if (manual && !update) state.message = `StreamHub ${state.appVersion} is the newest version.`;
+    if (manual && !update) {
+      // goes away by itself after a few seconds
+      const message = `StreamHub ${state.appVersion} is the newest version.`;
+      state.message = message;
+      window.setTimeout(() => {
+        if (state.message === message) {
+          state.message = "";
+          render();
+        }
+      }, 6000);
+    }
     if (manual && update) localStorage.removeItem(DISMISSED_KEY);
     if (isNew && localStorage.getItem(DISMISSED_KEY) !== update.version) {
       let granted = await isPermissionGranted();
@@ -2294,7 +2304,26 @@ function render() {
   app.replaceChildren(
     header(),
     state.error ? h("div", { class: "banner error" }, state.error) : "",
-    state.message ? h("div", { class: "banner" }, state.message) : "",
+    state.message
+      ? h(
+          "div",
+          { class: "banner message" },
+          h("span", {}, state.message),
+          h(
+            "button",
+            {
+              class: "link banner-close",
+              title: "Close",
+              "aria-label": "Close",
+              onclick: () => {
+                state.message = "";
+                render();
+              },
+            },
+            "✕",
+          ),
+        )
+      : "",
     updateBanner() ?? whatsNewBanner() ?? "",
     playingBar() ?? "",
     body,
