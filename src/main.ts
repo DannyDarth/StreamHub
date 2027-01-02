@@ -681,6 +681,7 @@ function crCall(command: string, args: Record<string, unknown> = {}) {
 void invoke("cr_episodes_in_window", { on: state.settings.crPlayInWindow ?? false }).catch(() => {});
 void invoke("cr_close_when_hidden", { on: state.settings.crCloseHidden !== false }).catch(() => {});
 void invoke("set_close_action", { action: state.settings.closeAction ?? "ask" }).catch(() => {});
+sponsorblock.setUpAhead(() => (state.settings.sbAhead === false ? null : state.settings.sbActions));
 closeAsk.setUp((choice) => updateSettings({ closeAction: choice }));
 void listen<string>("crunchyroll-error", ({ payload }) => crError(payload));
 
@@ -893,12 +894,14 @@ let ytWarmedByHover = false;
 
 function ytHover(id: string | null) {
   window.clearTimeout(ytHoverTimer);
+  // its SponsorBlock segments right away (first in line)
+  if (id) sponsorblock.ahead(id, true);
   if (!id || state.settings.ytWarmUp === false) return;
   ytHoverTimer = window.setTimeout(() => ytGetReady(id), 300);
 }
 
 function ytGetReady(id: string) {
-  void sponsorblock.segments(id, state.settings.sbActions).catch(() => {});
+  sponsorblock.ahead(id, true);
   if (!state.settings.ytPlayOnPage || state.view === "youtube" || watchPage.isOpen()) return;
   ytWarmedByHover = true;
   void invoke("yw_preload").catch(() => {});
@@ -1043,6 +1046,11 @@ function ytSettings(): HTMLElement[] {
       "Play videos on YouTube's own page",
       "Videos open on YouTube's video page inside StreamHub: YouTube's player (every quality, captions, audio languages), its comments and next videos, and it remembers where you left off. Ads are blocked with Brave's engine and uBlock Origin's lists; SponsorBlock still skips. Off: StreamHub's own player (small player, comments panel).",
       "ytPlayOnPage",
+    ),
+    checkbox(
+      "Look up SponsorBlock for videos on screen",
+      "As videos show on Home, Subscriptions, search and channels, StreamHub looks up their SponsorBlock segments (a few at a time), so they're ready when you open a video and it doesn't wait for them. Videos with none yet are asked again when you open them 15 minutes later.",
+      "sbAhead",
     ),
     checkbox(
       "Get videos ready when you point at them",

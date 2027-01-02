@@ -89,6 +89,7 @@ async function sendSegments(id: string, fresh = false) {
   sbButton.textContent = "↻ Checking…";
   sbButton.disabled = true;
   try {
+    sponsorblock.pauseAhead();
     segments = await sponsorblock.segments(id, actions, fresh);
   } catch {
     // SponsorBlock didn't answer: none (so the video doesn't wait for them)

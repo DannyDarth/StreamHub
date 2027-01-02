@@ -481,6 +481,7 @@ function checkSegments() {
 async function loadSegments(session: Current) {
   session.sbState = "loading";
   try {
+    sponsorblock.pauseAhead();
     const segs = await sponsorblock.segments(session.channel, ctx.settings().sbActions);
     if (current !== session) return;
     session.segments = segs;
